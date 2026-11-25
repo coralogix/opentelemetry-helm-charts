@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.144.2 / 2026-12-11
+
+- [Feat] Add opt-in `presets.clusterMetrics.containerStatusReason.enabled` to collect `k8s.container.status.reason`. It is disabled by default and emits nine reason series per container.
+
 ### v0.144.1 / 2026-12-10
 
 - [Change] `presets.dbMonitoring.postgresql[].queryPlans`: collect PostgreSQL estimated plans through the `otel.explain_top` and `otel.explain_running` functions, shipped in `config/db-monitoring/postgresql-explain.sql` (PostgreSQL 16 or later). The functions plan as the table owner, so the monitoring role needs only `pg_monitor`. The script grants `pg_read_all_stats` to the table owner. The functions skip statements of the collector login and of every role it can switch to, and skip statements on locked tables. Like the receiver, they repair `EXTRACT($1 FROM x)` and typed literals such as `interval $1` before planning. Quoted values in plans are masked. Set `schemas` when installing to plan statements that use unqualified names outside `public`. Plans are not linked to traces, because `pg_stat_statements` keeps only the first execution's text. Plans are `db.server.query_plan` events with `db.plan.source` set to `statements` or `activity`, sent through the slow queries exporter. The collector calls a function only when it is installed and the login can run it, so a missing function gives no plans and no errors. On by default: plans appear once a DBA installs the functions.
