@@ -102,10 +102,6 @@ data:
       zpages:
         endpoint: localhost:55679
     processors:
-      batch:
-        send_batch_max_size: 2048
-        send_batch_size: 1024
-        timeout: 1s
       ecsattributes/container-logs:
         container_id:
           sources:
@@ -421,7 +417,6 @@ data:
           - resourcedetection/env
           - ecsattributes/container-logs
           - resource/metadata
-          - batch
           receivers:
           - file_log
           - otlp
@@ -445,7 +440,6 @@ data:
           - resourcedetection/env
           - resource/metadata
           - transform/prometheus
-          - batch
           receivers:
           - host_metrics
           - prometheus
@@ -462,7 +456,6 @@ data:
           - ecsattributes/container-logs
           - resource/metadata
           - transform/semconv
-          - batch
           receivers:
           - jaeger
           - zipkin

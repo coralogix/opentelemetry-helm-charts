@@ -15,6 +15,13 @@ config:
     coralogix:
       application_name: 'otel'
       domain: 'coralogix.com'
+      sending_queue:
+        enabled: true
+        batch:
+          sizer: items
+          min_size: 1024
+          max_size: 2048
+          flush_timeout: 1s
 
 presets:
   profilesCollection:
@@ -22,8 +29,6 @@ presets:
   profilesK8sAttributes:
     enabled: true
   k8sResourceAttributes:
-    enabled: true
-  batch:
     enabled: true
   collectorMetrics:
     enabled: false

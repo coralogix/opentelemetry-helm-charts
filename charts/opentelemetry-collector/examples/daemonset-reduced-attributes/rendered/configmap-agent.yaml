@@ -19,6 +19,13 @@ data:
       coralogix:
         application_name: otel
         domain: coralogix.com
+        sending_queue:
+          batch:
+            flush_timeout: 1s
+            max_size: 2048
+            min_size: 1024
+            sizer: items
+          enabled: true
       debug: {}
     extensions:
       health_check:
@@ -28,10 +35,6 @@ data:
         node: ${env:K8S_NODE_NAME}
         observe_pods: true
     processors:
-      batch:
-        send_batch_max_size: 2048
-        send_batch_size: 1024
-        timeout: 1s
       filter/k8s_extra_metrics:
         metrics:
           metric:
@@ -640,7 +643,6 @@ data:
           - k8s_attributes
           - transform/reduce_log_attributes
           - transform/reduce
-          - batch
           receivers:
           - file_log
           - otlp
@@ -654,7 +656,6 @@ data:
           - k8s_attributes
           - filter/k8s_extra_metrics
           - transform/reduce
-          - batch
           receivers:
           - receiver_creator/mysql
           - prometheus/k8s_extra_metrics
@@ -670,7 +671,6 @@ data:
           - k8s_attributes
           - transform/reduce
           - transform/test
-          - batch
           receivers:
           - jaeger
           - zipkin
@@ -679,7 +679,6 @@ data:
           exporters:
           - coralogix
           processors:
-          - batch
           - probabilistic_sampler
           receivers:
           - forward/sampled

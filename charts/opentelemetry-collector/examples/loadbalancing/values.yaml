@@ -5,7 +5,14 @@ presets:
     enabled: true
     routingKey: "service"
     hostname: "localhost"
-    pipelines: ["traces","profiles","metrics"]
+    pipelines: ["traces", "metrics"]
+  # Profiles use OTLP gRPC to reach the same backend.
+  otlpExporter:
+    enabled: true
+    endpoint: "localhost:4317"
+    pipelines: ["profiles"]
+    tls:
+      insecure: true
   headSampling:
     enabled: true
   batch:
@@ -14,3 +21,9 @@ presets:
     enabled: true
   profilesK8sAttributes:
     enabled: true
+
+config:
+  service:
+    pipelines:
+      profiles:
+        processors: [memory_limiter]

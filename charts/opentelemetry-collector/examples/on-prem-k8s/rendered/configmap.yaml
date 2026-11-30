@@ -322,7 +322,6 @@ data:
           - transform/entity-event
           - filter/workflow
           - resource/metadata
-          - batch
           receivers:
           - k8sobjects/resource_catalog
         metrics:
