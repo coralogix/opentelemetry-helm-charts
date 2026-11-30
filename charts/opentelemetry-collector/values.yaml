@@ -1358,7 +1358,8 @@ presets:
       blockProfileFraction: 0
       mutexProfileFraction: 0
 
-  # Configuration for the batch processor.
+  # Configures item-based batching in the loadBalancing and otlpExporter presets.
+  # The chart keeps existing exporter batching settings and leaves debug exporters unchanged.
   batch:
     enabled: false
     sendBatchSize: 1024

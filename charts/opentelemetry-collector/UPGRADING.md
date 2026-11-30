@@ -16,6 +16,22 @@ created but the Memory Ballast Extension will still be removed.
 Depending on the progress made in [Issue 891](https://github.com/open-telemetry/opentelemetry-helm-charts/issues/891),
 the use of `GOMEMLIMIT` may completely replace the Memory Ballast Extension in the future.
 
+## 0.143.10 to 0.143.11
+
+`presets.batch` accepts the same values and configures item-based batching on the
+`loadBalancing` and `otlpExporter` presets. The Coralogix presets use their own
+`sendingQueue` values. Debug exporters keep the configuration you supply.
+
+For a custom exporter, configure `sending_queue.batch` under that exporter. To migrate
+a hand-written `batch` processor, set `sizer: items` and move `send_batch_size`,
+`send_batch_max_size`, and `timeout` to `min_size`, `max_size`, and `flush_timeout`.
+Then remove the processor and its pipeline references from your values. A zero timeout
+maps to `min_size: 0` with a positive `flush_timeout`.
+
+The exporter controls batching for every pipeline that uses it. Use a separate named
+exporter if a pipeline needs different settings. For a custom Collector image, check that
+its exporters support `sending_queue.batch`.
+
 ## 0.143.6 to 0.143.7
 
 A new value, `rewriteDeprecatedComponentNames` (default `true`), automatically rewrites deprecated

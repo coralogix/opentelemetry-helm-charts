@@ -3,6 +3,10 @@
 ## OpenTelemetry Collector
 
 
+### v0.143.11 / 2026-11-30
+
+- [Change] Move batching into exporters that support it instead of the `batch` processor.
+
 ### v0.143.10 / 2026-11-25
 
 - [Feat] Add MySQL targets to the DB monitoring preset for engine metrics, table health, and catalog snapshots.
