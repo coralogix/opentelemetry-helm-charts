@@ -27,11 +27,45 @@ to batch by item count. The queue's own `sizer` controls the units for
 `queueSize`. Set `sendingQueue.batch: null` to turn off batching, or
 `sendingQueue.enabled: false` to turn off the queue.
 
-`presets.batch` remains available as a legacy item-based override. Leave it
-disabled when configuring per-exporter batching. An explicit `sending_queue`
-in `config` or `extraConfig` takes precedence over the preset's queue.
-The Coralogix presets use their own `sendingQueue` values. Debug exporters keep
-the configuration you supply.
+### Migrate from the batch preset
+
+The chart still accepts `presets.batch` for compatibility. It has no effect on
+Collector configuration. If `presets.batch.enabled` is true, the Helm release
+notes show the replacement values using your current batch sizes and timeout.
+Set `--render-subchart-notes` if you install this chart as a dependency and
+want to see its notes.
+
+Remove `presets.batch` from your Helm values. To keep item-based batching, copy
+the replacement block from the notes to each applicable exporter preset.
+For example, the old preset's default values map to the following settings for
+load balancing.
+
+```yaml
+presets:
+  loadBalancing:
+    sendingQueue:
+      batch:
+        sizer: items
+        minSize: 1024
+        maxSize: 2048
+        flushTimeout: 1s
+```
+
+Use the same `sendingQueue.batch` structure under `presets.otlpExporter` for
+OTLP. Copy `sendBatchSize` to `minSize`, `sendBatchMaxSize` to `maxSize`, and
+`timeout` to `flushTimeout`. A zero timeout maps to `minSize: 0` and
+`flushTimeout: 200ms` to send immediately.
+
+An explicit `sending_queue` in `config` or `extraConfig` takes precedence over
+the exporter preset's queue. For a custom exporter that supports queue batching,
+use `config.exporters.<exporter-name>.sending_queue.batch` or the matching
+`extraConfig` path. Set `sizer: items` and use the Collector field names
+`min_size`, `max_size`, and `flush_timeout`.
+
+The Coralogix and Resource Catalog presets use their own queue settings. Debug
+exporters need no batch settings.
+
+### Migrate a hand-written batch processor
 
 For a custom exporter, configure `sending_queue.batch` under that exporter. To migrate
 a hand-written `batch` processor, set `sizer: items` and move `send_batch_size`,

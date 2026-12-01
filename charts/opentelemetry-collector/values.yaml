@@ -1382,8 +1382,7 @@ presets:
       blockProfileFraction: 0
       mutexProfileFraction: 0
 
-  # Legacy item-based batching override for the loadBalancing and otlpExporter presets.
-  # For per-exporter settings, leave this disabled and configure the exporter's sendingQueue.
+  # Deprecated. Accepted for compatibility. When enabled, Helm prints migration instructions.
   batch:
     enabled: false
     sendBatchSize: 1024

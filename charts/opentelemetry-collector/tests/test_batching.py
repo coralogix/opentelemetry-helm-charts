@@ -1,6 +1,9 @@
+import subprocess
 import unittest
 
-from test_db_monitoring import render
+import yaml
+
+from test_db_monitoring import CHART, render
 
 
 class BatchingTests(unittest.TestCase):
@@ -86,18 +89,39 @@ class BatchingTests(unittest.TestCase):
         self.assertEqual(config["processors"]["batch/manual"], {"timeout": "${env:BATCH_TIMEOUT}"})
         self.assertEqual(config["service"]["pipelines"]["logs"]["processors"], ["memory_limiter", "batch/manual"])
 
-    def test_load_balancing_preset_batches_on_the_original_exporter(self):
-        config = render({"mode": "daemonset", "presets": {
+    def test_legacy_batch_values_do_not_change_either_exporter(self):
+        values = {"mode": "daemonset", "presets": {
             "otlpReceiver": {"enabled": True},
-            "batch": {"enabled": True, "sendBatchSize": 512, "sendBatchMaxSize": 1024, "timeout": "60s"},
             "loadBalancing": {"enabled": True, "hostname": "localhost", "pipelines": ["metrics", "traces"]},
-        }})
-        self.assertEqual(set(config["exporters"]), {"loadbalancing", "debug"})
-        self.assertEqual(config["exporters"]["loadbalancing"]["sending_queue"]["batch"], {
-            "sizer": "items", "min_size": 512, "max_size": 1024, "flush_timeout": "60s",
-        })
-        for signal in ("metrics", "traces"):
-            self.assertIn("loadbalancing", config["service"]["pipelines"][signal]["exporters"])
+            "otlpExporter": {"enabled": True, "endpoint": "localhost:4317", "pipelines": ["logs"]},
+        }}
+        expected = render(values)
+        values["presets"]["batch"] = {
+            "enabled": True, "sendBatchSize": 512, "sendBatchMaxSize": 1024, "timeout": "60s",
+        }
+        self.assertEqual(render(values), expected)
+
+    def test_helm_notes_show_migration_values(self):
+        for timeout, min_size, flush_timeout in (("750ms", 512, "750ms"), ("0s", 0, "200ms"), (None, 512, "1s")):
+            with self.subTest(timeout=timeout):
+                values = {"mode": "deployment", "presets": {
+                    "batch": {"enabled": True, "sendBatchSize": 512, "sendBatchMaxSize": 0, "timeout": timeout},
+                    "loadBalancing": {"enabled": True, "hostname": "localhost"},
+                    "otlpExporter": {"enabled": True, "endpoint": "localhost:4317", "pipelines": ["logs"]},
+                }}
+                output = subprocess.check_output(
+                    ["helm", "install", "test", str(CHART), "--dry-run=client", "-f", "-"],
+                    input=yaml.safe_dump(values), text=True,
+                )
+                notes = output.split("\nNOTES:\n", 1)[1]
+                self.assertIn("presets.batch is deprecated and has no effect", notes)
+                self.assertIn("config.exporters.<exporter-name>.sending_queue.batch", notes)
+                replacement = yaml.safe_load("presets:\n" + notes.split("\npresets:\n", 1)[1].split("\n\n", 1)[0])
+                queue = {"batch": {"sizer": "items", "minSize": min_size, "maxSize": 0, "flushTimeout": flush_timeout}}
+                self.assertEqual(replacement, {"presets": {
+                    "loadBalancing": {"sendingQueue": queue},
+                    "otlpExporter": {"sendingQueue": queue},
+                }})
 
     def test_preserves_load_balancing_child_batching(self):
         downstream = {"batch": {"sizer": "items", "min_size": 100}}
@@ -114,12 +138,11 @@ class BatchingTests(unittest.TestCase):
             with self.subTest(rewrite=rewrite):
                 config = render({"mode": "deployment", "rewriteDeprecatedComponentNames": rewrite, "presets": {
                     "otlpReceiver": {"enabled": True},
-                    "batch": {"enabled": True, "timeout": "0s"},
                     "otlpExporter": {"enabled": True, "endpoint": "localhost:4317", "pipelines": ["logs"]},
                 }})
                 self.assertEqual(set(config["exporters"]), {"debug", name})
                 self.assertEqual(config["exporters"][name]["sending_queue"]["batch"], {
-                    "sizer": "items", "min_size": 0, "max_size": 2048, "flush_timeout": "200ms",
+                    "sizer": "bytes", "min_size": 1048576, "max_size": 2097152, "flush_timeout": "250ms",
                 })
                 self.assertIn(name, config["service"]["pipelines"]["logs"]["exporters"])
 

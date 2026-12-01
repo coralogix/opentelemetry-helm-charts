@@ -3445,7 +3445,7 @@ service:
 
 
 {{- define "opentelemetry-collector.applyLoadBalancingConfig" -}}
-{{- $queueConfig := include "opentelemetry-collector.presetSendingQueueConfig" (dict "root" .Values "config" .config "names" (list "loadbalancing") "queue" .Values.Values.presets.loadBalancing.sendingQueue "legacyBatch" true) }}
+{{- $queueConfig := include "opentelemetry-collector.presetSendingQueueConfig" (dict "root" .Values "config" .config "names" (list "loadbalancing") "queue" .Values.Values.presets.loadBalancing.sendingQueue) }}
 {{- $config := mustMergeOverwrite (include "opentelemetry-collector.loadBalancingConfig" (dict "Values" .Values.Values "queueConfig" $queueConfig) | fromYaml) .config }}
 {{- $pipelines := list "traces" }}
 {{- if .Values.Values.presets.loadBalancing.pipelines }}
@@ -3529,7 +3529,7 @@ exporters:
 {{- $includeTraces := or (has "all" $pipelines) (has "traces" $pipelines) }}
 {{- $includeProfiles := or (has "all" $pipelines) (has "profiles" $pipelines) }}
 {{- $names := ternary (list "otlp" "otlp_grpc") (list "otlp") .Values.Values.rewriteDeprecatedComponentNames }}
-{{- $queueConfig := include "opentelemetry-collector.presetSendingQueueConfig" (dict "root" .Values "config" .config "names" $names "queue" .Values.Values.presets.otlpExporter.sendingQueue "legacyBatch" (or $includeLogs $includeMetrics $includeTraces)) }}
+{{- $queueConfig := include "opentelemetry-collector.presetSendingQueueConfig" (dict "root" .Values "config" .config "names" $names "queue" .Values.Values.presets.otlpExporter.sendingQueue) }}
 {{- $config := mustMergeOverwrite (include "opentelemetry-collector.otlpExporterConfig" (dict "Values" .Values.Values "queueConfig" $queueConfig) | fromYaml) .config }}
 
 {{- if and $includeLogs ($config.service.pipelines.logs) (not (has "otlp" $config.service.pipelines.logs.exporters)) }}
@@ -3623,16 +3623,8 @@ exporters:
 sending_queue:
   enabled: false
     {{- else if not (hasKey ($endpoint.sending_queue | default dict) "batch") }}
-      {{- $queue := .queue }}
-      {{- $batch := $values.presets.batch }}
-      {{- if and .legacyBatch $batch.enabled $queue.batch }}
-        {{- $timeout := tpl $batch.timeout .root }}
-        {{- $immediate := regexMatch "^[-+]?([.0]+(ns|[uµμ]s|ms|s|m|h)?)+$" $timeout }}
-        {{- $queue = deepCopy $queue }}
-        {{- $_ := set $queue "batch" (dict "sizer" "items" "minSize" (ternary 0 $batch.sendBatchSize $immediate) "maxSize" $batch.sendBatchMaxSize "flushTimeout" (ternary "200ms" $timeout $immediate)) }}
-      {{- end }}
-      {{- include "opentelemetry-collector.sendingQueueConfig" $queue }}
-      {{- if not $queue.batch }}
+      {{- include "opentelemetry-collector.sendingQueueConfig" .queue }}
+      {{- if not .queue.batch }}
   batch: null
       {{- end }}
     {{- end }}

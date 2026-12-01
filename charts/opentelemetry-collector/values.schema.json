@@ -3164,11 +3164,12 @@
           }
         },
         "batch": {
+          "description": "Deprecated. Accepted for compatibility and used only to print migration instructions.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "enabled": {
-              "description": "Enables the legacy item-based batching override for the loadBalancing and otlpExporter presets.",
+              "description": "Prints migration instructions in the Helm release notes. Has no effect on Collector configuration.",
               "type": "boolean"
             },
             "sendBatchSize": {
