@@ -755,12 +755,12 @@ presets:
       enabled: true
       numConsumers: 20
       sizer: bytes
-      queueSize: 314572800 # 300 MiB
+      queueSize: 314572800  # 300 MiB
       # Use batch: null to keep the queue without batching.
       batch:
         sizer: bytes
-        minSize: 1048576 # 1 MiB
-        maxSize: 2097152 # 2 MiB
+        minSize: 1048576  # 1 MiB
+        maxSize: 2097152  # 2 MiB
         flushTimeout: 250ms
     # Use Kubernetes service resolver instead of DNS when enabled.
     k8s:
@@ -872,12 +872,12 @@ presets:
       enabled: true
       numConsumers: 10
       sizer: bytes
-      queueSize: 209715200 # 200 MiB
+      queueSize: 209715200  # 200 MiB
       # Use batch: null to keep the queue without batching.
       batch:
         sizer: bytes
-        minSize: 1048576 # 1 MiB
-        maxSize: 2097152 # 2 MiB
+        minSize: 1048576  # 1 MiB
+        maxSize: 2097152  # 2 MiB
         flushTimeout: 250ms
 
   # Configures grouping spans into transactions and enabling Coralogix transaction processor.
