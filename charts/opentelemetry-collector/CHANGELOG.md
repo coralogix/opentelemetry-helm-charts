@@ -3,7 +3,7 @@
 ## OpenTelemetry Collector
 
 
-### v0.143.11 / 2026-11-30
+### v0.143.11 / 2026-12-01
 
 - [Change] Move batching into exporters that support it instead of the `batch` processor.
 
