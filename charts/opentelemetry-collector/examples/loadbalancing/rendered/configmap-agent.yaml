@@ -28,13 +28,26 @@ data:
         routing_key: service
         sending_queue:
           batch:
-            flush_timeout: 1s
-            max_size: 2048
-            min_size: 1024
-            sizer: items
+            flush_timeout: 250ms
+            max_size: 2097152
+            min_size: 1048576
+            sizer: bytes
           enabled: true
+          num_consumers: 20
+          queue_size: 314572800
+          sizer: bytes
       otlp_grpc:
         endpoint: localhost:4317
+        sending_queue:
+          batch:
+            flush_timeout: 250ms
+            max_size: 2097152
+            min_size: 1048576
+            sizer: bytes
+          enabled: true
+          num_consumers: 10
+          queue_size: 209715200
+          sizer: bytes
         tls:
           insecure: true
     extensions:

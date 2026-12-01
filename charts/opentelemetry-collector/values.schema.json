@@ -1,6 +1,29 @@
 {
   "$schema": "http://json-schema.org/schema#",
   "$defs": {
+    "exporterSendingQueue": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "numConsumers": { "type": "integer" },
+        "waitForResult": { "type": "boolean" },
+        "blockOnOverflow": { "type": "boolean" },
+        "sizer": { "enum": ["bytes", "items", "requests"] },
+        "queueSize": { "type": "integer" },
+        "storage": { "type": "string" },
+        "batch": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "sizer": { "enum": ["bytes", "items"] },
+            "minSize": { "type": "integer" },
+            "maxSize": { "type": "integer" },
+            "flushTimeout": { "type": "string" }
+          }
+        }
+      }
+    },
     "dbMonitoringDuration": {
       "type": "string",
       "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
@@ -1839,6 +1862,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "sendingQueue": { "$ref": "#/$defs/exporterSendingQueue" },
             "enabled": {
               "description": "Specifies whether the collector should configure loadbalancing exporter.",
               "type": "boolean"
@@ -2154,6 +2178,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "sendingQueue": { "$ref": "#/$defs/exporterSendingQueue" },
             "enabled": {
               "description": "Specifies whether the collector should configure an OTLP exporter.",
               "type": "boolean"
@@ -3143,7 +3168,7 @@
           "additionalProperties": false,
           "properties": {
             "enabled": {
-              "description": "Enables item-based batching in the loadBalancing and otlpExporter presets.",
+              "description": "Enables the legacy item-based batching override for the loadBalancing and otlpExporter presets.",
               "type": "boolean"
             },
             "sendBatchSize": {

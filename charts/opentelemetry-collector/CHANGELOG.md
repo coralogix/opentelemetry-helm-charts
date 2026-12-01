@@ -5,7 +5,7 @@
 
 ### v0.143.11 / 2026-12-01
 
-- [Change] Move batching into exporters that support it instead of the `batch` processor.
+- [Change] Move preset-managed batching from the `batch` processor to exporter queues. The load-balancing and OTLP presets expose queue settings and default to byte-based batching with a 2 MiB cap.
 
 ### v0.143.10 / 2026-11-25
 

@@ -15,8 +15,6 @@ presets:
       insecure: true
   headSampling:
     enabled: true
-  batch:
-    enabled: true
   profilesCollection:
     enabled: true
   profilesK8sAttributes:

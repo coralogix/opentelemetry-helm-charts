@@ -11,5 +11,3 @@ presets:
       serviceName: "otel-gateway"
       interval: "30s"
       port: 4317
-  batch:
-    enabled: true

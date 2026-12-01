@@ -18,9 +18,20 @@ the use of `GOMEMLIMIT` may completely replace the Memory Ballast Extension in t
 
 ## 0.143.10 to 0.143.11
 
-`presets.batch` accepts the same values and configures item-based batching on the
-`loadBalancing` and `otlpExporter` presets. The Coralogix presets use their own
-`sendingQueue` values. Debug exporters keep the configuration you supply.
+The `loadBalancing` and `otlpExporter` presets configure batching in their own
+`sendingQueue` blocks. Both default to byte-based batching with a 1 MiB send
+threshold, a 2 MiB cap, and a 250 ms flush.
+
+Set `sendingQueue.batch.sizer` to `items` and adjust `minSize` and `maxSize`
+to batch by item count. The queue's own `sizer` controls the units for
+`queueSize`. Set `sendingQueue.batch: null` to turn off batching, or
+`sendingQueue.enabled: false` to turn off the queue.
+
+`presets.batch` remains available as a legacy item-based override. Leave it
+disabled when configuring per-exporter batching. An explicit `sending_queue`
+in `config` or `extraConfig` takes precedence over the preset's queue.
+The Coralogix presets use their own `sendingQueue` values. Debug exporters keep
+the configuration you supply.
 
 For a custom exporter, configure `sending_queue.batch` under that exporter. To migrate
 a hand-written `batch` processor, set `sizer: items` and move `send_batch_size`,

@@ -3066,7 +3066,7 @@ exporters:
       headers:
         X-Coralogix-Distribution: "{{ include "opentelemetry-collector.coralogixDistribution" (dict "distribution" .Values.distribution "version" .Values.global.version) }}"
         x-coralogix-ingress: "metadata-as-otlp-logs/v1"
-    {{ include "opentelemetry-collector.coralogixSendingQueueConfig" .Values.presets.coralogixResourceCatalogExporter.sendingQueue | nindent 4 }}
+    {{ include "opentelemetry-collector.sendingQueueConfig" .Values.presets.coralogixResourceCatalogExporter.sendingQueue | nindent 4 }}
 {{- if .Values.global.additionalEndpoints }}
 {{- range $endpoint := .Values.global.additionalEndpoints }}
   {{- if eq $endpoint.enabled true }}
@@ -3082,7 +3082,7 @@ exporters:
       headers:
         X-Coralogix-Distribution: "{{ include "opentelemetry-collector.coralogixDistribution" (dict "distribution" $.Values.distribution "version" $.Values.global.version) }}"
         x-coralogix-ingress: "{{ $endpoint.ingress | default "metadata-as-otlp-logs/v1" }}"
-    {{ include "opentelemetry-collector.coralogixSendingQueueConfig" $.Values.presets.coralogixResourceCatalogExporter.sendingQueue | nindent 4 }}
+    {{ include "opentelemetry-collector.sendingQueueConfig" $.Values.presets.coralogixResourceCatalogExporter.sendingQueue | nindent 4 }}
   {{- end }}
 {{- end }}
 {{- end }}
@@ -3315,7 +3315,7 @@ exporters:
       headers:
         X-Coralogix-Distribution: "{{ include "opentelemetry-collector.coralogixDistribution" (dict "distribution" .Values.distribution "version" .Values.global.version) }}"
         x-coralogix-ingress: "metadata-as-otlp-logs/v1"
-    {{ include "opentelemetry-collector.coralogixSendingQueueConfig" .Values.presets.coralogixResourceCatalogExporter.sendingQueue | nindent 4 }}
+    {{ include "opentelemetry-collector.sendingQueueConfig" .Values.presets.coralogixResourceCatalogExporter.sendingQueue | nindent 4 }}
 {{- if .Values.global.additionalEndpoints }}
 {{- range $endpoint := .Values.global.additionalEndpoints }}
   {{- if eq $endpoint.enabled true }}
@@ -3331,7 +3331,7 @@ exporters:
       headers:
         X-Coralogix-Distribution: "{{ include "opentelemetry-collector.coralogixDistribution" (dict "distribution" $.Values.distribution "version" $.Values.global.version) }}"
         x-coralogix-ingress: "metadata-as-otlp-logs/v1"
-    {{ include "opentelemetry-collector.coralogixSendingQueueConfig" $.Values.presets.coralogixResourceCatalogExporter.sendingQueue | nindent 4 }}
+    {{ include "opentelemetry-collector.sendingQueueConfig" $.Values.presets.coralogixResourceCatalogExporter.sendingQueue | nindent 4 }}
   {{- end }}
 {{- end }}
 {{- end }}
@@ -3445,8 +3445,8 @@ service:
 
 
 {{- define "opentelemetry-collector.applyLoadBalancingConfig" -}}
-{{- $batchConfig := include "opentelemetry-collector.exporterBatchConfig" (dict "root" .Values "config" .config "names" (list "loadbalancing")) }}
-{{- $config := mustMergeOverwrite (include "opentelemetry-collector.loadBalancingConfig" (dict "Values" .Values.Values "batchConfig" $batchConfig) | fromYaml) .config }}
+{{- $queueConfig := include "opentelemetry-collector.presetSendingQueueConfig" (dict "root" .Values "config" .config "names" (list "loadbalancing") "queue" .Values.Values.presets.loadBalancing.sendingQueue "legacyBatch" true) }}
+{{- $config := mustMergeOverwrite (include "opentelemetry-collector.loadBalancingConfig" (dict "Values" .Values.Values "queueConfig" $queueConfig) | fromYaml) .config }}
 {{- $pipelines := list "traces" }}
 {{- if .Values.Values.presets.loadBalancing.pipelines }}
   {{- $pipelines = .Values.Values.presets.loadBalancing.pipelines }}
@@ -3475,7 +3475,7 @@ service:
 exporters:
   loadbalancing:
     routing_key: "{{ .Values.presets.loadBalancing.routingKey }}"
-    {{- with .batchConfig }}
+    {{- with .queueConfig }}
     {{- . | nindent 4 }}
     {{- end }}
     protocol:
@@ -3528,12 +3528,9 @@ exporters:
 {{- $includeMetrics := or (has "all" $pipelines) (has "metrics" $pipelines) }}
 {{- $includeTraces := or (has "all" $pipelines) (has "traces" $pipelines) }}
 {{- $includeProfiles := or (has "all" $pipelines) (has "profiles" $pipelines) }}
-{{- $batchConfig := "" }}
-{{- if or $includeLogs $includeMetrics $includeTraces }}
 {{- $names := ternary (list "otlp" "otlp_grpc") (list "otlp") .Values.Values.rewriteDeprecatedComponentNames }}
-{{- $batchConfig = include "opentelemetry-collector.exporterBatchConfig" (dict "root" .Values "config" .config "names" $names) }}
-{{- end }}
-{{- $config := mustMergeOverwrite (include "opentelemetry-collector.otlpExporterConfig" (dict "Values" .Values.Values "batchConfig" $batchConfig) | fromYaml) .config }}
+{{- $queueConfig := include "opentelemetry-collector.presetSendingQueueConfig" (dict "root" .Values "config" .config "names" $names "queue" .Values.Values.presets.otlpExporter.sendingQueue "legacyBatch" (or $includeLogs $includeMetrics $includeTraces)) }}
+{{- $config := mustMergeOverwrite (include "opentelemetry-collector.otlpExporterConfig" (dict "Values" .Values.Values "queueConfig" $queueConfig) | fromYaml) .config }}
 
 {{- if and $includeLogs ($config.service.pipelines.logs) (not (has "otlp" $config.service.pipelines.logs.exporters)) }}
 {{- $_ := set $config.service.pipelines.logs "exporters" (append $config.service.pipelines.logs.exporters "otlp" | uniq)  }}
@@ -3550,7 +3547,7 @@ exporters:
 {{- $config | toYaml }}
 {{- end }}
 
-{{- define "opentelemetry-collector.coralogixSendingQueueConfig" -}}
+{{- define "opentelemetry-collector.sendingQueueConfig" -}}
 {{- with . }}
 sending_queue:
   {{- if hasKey . "enabled" }}
@@ -3570,6 +3567,9 @@ sending_queue:
   {{- end }}
   {{- if hasKey . "queueSize" }}
   queue_size: {{ .queueSize }}
+  {{- end }}
+  {{- if .storage }}
+  storage: {{ .storage | quote }}
   {{- end }}
   {{- with .batch }}
   batch:
@@ -3594,7 +3594,7 @@ sending_queue:
 exporters:
   otlp:
     endpoint: {{ $endpoint | quote }}
-    {{- with .batchConfig }}
+    {{- with .queueConfig }}
     {{- . | nindent 4 }}
     {{- end }}
     {{- with .Values.presets.otlpExporter.headers }}
@@ -3607,36 +3607,35 @@ exporters:
     {{- end }}
 {{- end }}
 
-{{- define "opentelemetry-collector.exporterBatchConfig" -}}
-{{- $root := .root }}
-{{- $values := $root.Values }}
-{{- $batch := $values.presets.batch }}
-{{- if $batch.enabled }}
+{{- define "opentelemetry-collector.presetSendingQueueConfig" -}}
+{{- if .queue }}
+  {{- $values := .root.Values }}
   {{- $exporter := dict }}
   {{- $exporters := .config.exporters | default dict }}
   {{- $extraExporters := $values.extraConfig.exporters | default dict }}
   {{- range .names }}
     {{- $exporter = mustMergeOverwrite $exporter (deepCopy (get $extraExporters . | default dict)) (deepCopy (get $exporters . | default dict)) }}
   {{- end }}
-  {{- $queue := $exporter.sending_queue | default dict }}
-  {{- $endpoint := dict }}
-  {{- if eq (first .names) "loadbalancing" }}
-    {{- $endpoint = get ($exporter.protocol | default dict) "otlp" | default dict }}
-  {{- end }}
-  {{- $usesDefaultBatching := regexMatch "[=, ][+]?pkg[.]exporterhelper[.]queueBatchEnabled([, ]|$)" (join " " $values.command.extraArgs) }}
-  {{- $queueDisabled := or (and (hasKey $exporter "sending_queue") (eq $exporter.sending_queue nil)) (and (hasKey $queue "enabled") (ne (toString $queue.enabled) "true")) }}
-  {{- $timeout := tpl $batch.timeout $root }}
-  {{- $immediate := regexMatch "^[-+]?([.0]+(ns|[uµμ]s|ms|s|m|h)?)+$" $timeout }}
-  {{- $minSize := ternary 0 $batch.sendBatchSize $immediate }}
-  {{- $fitsQueue := or (ne $queue.sizer "items") (le (int64 $minSize) (int64 ($queue.queue_size | default 1000))) }}
-  {{- if and $fitsQueue (not (or $queueDisabled $usesDefaultBatching (hasKey $queue "batch") (hasKey ($endpoint.sending_queue | default dict) "batch"))) }}
+  {{- $endpoint := get ($exporter.protocol | default dict) "otlp" | default dict }}
+  {{- /* Keep raw queue settings and existing per-backend batching. */}}
+  {{- if not (hasKey $exporter "sending_queue") }}
+    {{- if not .queue.enabled }}
 sending_queue:
-  enabled: true
-  batch:
-    sizer: items
-    min_size: {{ $minSize }}
-    max_size: {{ $batch.sendBatchMaxSize }}
-    flush_timeout: {{ ternary "200ms" $timeout $immediate | quote }}
+  enabled: false
+    {{- else if not (hasKey ($endpoint.sending_queue | default dict) "batch") }}
+      {{- $queue := .queue }}
+      {{- $batch := $values.presets.batch }}
+      {{- if and .legacyBatch $batch.enabled $queue.batch }}
+        {{- $timeout := tpl $batch.timeout .root }}
+        {{- $immediate := regexMatch "^[-+]?([.0]+(ns|[uµμ]s|ms|s|m|h)?)+$" $timeout }}
+        {{- $queue = deepCopy $queue }}
+        {{- $_ := set $queue "batch" (dict "sizer" "items" "minSize" (ternary 0 $batch.sendBatchSize $immediate) "maxSize" $batch.sendBatchMaxSize "flushTimeout" (ternary "200ms" $timeout $immediate)) }}
+      {{- end }}
+      {{- include "opentelemetry-collector.sendingQueueConfig" $queue }}
+      {{- if not $queue.batch }}
+  batch: null
+      {{- end }}
+    {{- end }}
   {{- end }}
 {{- end }}
 {{- end }}
@@ -3786,7 +3785,7 @@ sending_queue:
       multiplier: {{ .multiplier }}
       {{- end }}
     {{- end }}
-    {{ include "opentelemetry-collector.coralogixSendingQueueConfig" $.Values.presets.coralogixExporter.sendingQueue | nindent 4 }}
+    {{ include "opentelemetry-collector.sendingQueueConfig" $.Values.presets.coralogixExporter.sendingQueue | nindent 4 }}
 {{- end }}
 {{- end }}
 

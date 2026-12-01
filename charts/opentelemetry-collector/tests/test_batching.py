@@ -93,9 +93,8 @@ class BatchingTests(unittest.TestCase):
             "loadBalancing": {"enabled": True, "hostname": "localhost", "pipelines": ["metrics", "traces"]},
         }})
         self.assertEqual(set(config["exporters"]), {"loadbalancing", "debug"})
-        self.assertEqual(config["exporters"]["loadbalancing"]["sending_queue"], {
-            "enabled": True,
-            "batch": {"sizer": "items", "min_size": 512, "max_size": 1024, "flush_timeout": "60s"},
+        self.assertEqual(config["exporters"]["loadbalancing"]["sending_queue"]["batch"], {
+            "sizer": "items", "min_size": 512, "max_size": 1024, "flush_timeout": "60s",
         })
         for signal in ("metrics", "traces"):
             self.assertIn("loadbalancing", config["service"]["pipelines"][signal]["exporters"])
@@ -136,11 +135,46 @@ class BatchingTests(unittest.TestCase):
                 }})
                 self.assertEqual(config["exporters"]["otlp_grpc"]["sending_queue"], queue)
 
-    def test_profiles_only_otlp_preset_uses_native_queue_defaults(self):
+    def test_presets_default_to_byte_based_batching(self):
         config = render({"mode": "daemonset", "presets": {
             "profilesCollection": {"enabled": True}, "otlpReceiver": {"enabled": True},
-            "batch": {"enabled": True},
+            "loadBalancing": {"enabled": True, "hostname": "localhost"},
             "otlpExporter": {"enabled": True, "endpoint": "localhost:4317", "pipelines": ["profiles"]},
         }})
         self.assertEqual(config["service"]["pipelines"]["profiles"]["exporters"], ["otlp_grpc"])
-        self.assertNotIn("sending_queue", config["exporters"]["otlp_grpc"])
+        for exporter, num_consumers, queue_size in (
+            ("loadbalancing", 20, 314572800),
+            ("otlp_grpc", 10, 209715200),
+        ):
+            with self.subTest(exporter=exporter):
+                self.assertEqual(config["exporters"][exporter]["sending_queue"], {
+                    "enabled": True, "num_consumers": num_consumers, "sizer": "bytes", "queue_size": queue_size,
+                    "batch": {"sizer": "bytes", "min_size": 1048576, "max_size": 2097152, "flush_timeout": "250ms"},
+                })
+
+    def test_preset_queues_can_override_defaults_independently(self):
+        config = render({"mode": "deployment", "presets": {
+            "otlpReceiver": {"enabled": True},
+            "loadBalancing": {"enabled": True, "hostname": "localhost", "sendingQueue": {
+                "numConsumers": 3, "sizer": "requests", "queueSize": 100,
+                "batch": {"sizer": "items", "minSize": 4, "maxSize": 8, "flushTimeout": "100ms"},
+            }},
+            "otlpExporter": {"enabled": True, "endpoint": "localhost:4317", "sendingQueue": {
+                "batch": None, "blockOnOverflow": True, "waitForResult": False, "storage": "file_storage",
+            }},
+        }})
+        self.assertEqual(config["exporters"]["loadbalancing"]["sending_queue"], {
+            "enabled": True, "num_consumers": 3, "sizer": "requests", "queue_size": 100,
+            "batch": {"sizer": "items", "min_size": 4, "max_size": 8, "flush_timeout": "100ms"},
+        })
+        self.assertEqual(config["exporters"]["otlp_grpc"]["sending_queue"], {
+            "enabled": True, "num_consumers": 10, "sizer": "bytes", "queue_size": 209715200,
+            "batch": None, "block_on_overflow": True, "wait_for_result": False, "storage": "file_storage",
+        })
+
+    def test_preset_queue_can_be_disabled(self):
+        config = render({"mode": "deployment", "presets": {
+            "otlpReceiver": {"enabled": True},
+            "loadBalancing": {"enabled": True, "hostname": "localhost", "sendingQueue": {"enabled": False}},
+        }})
+        self.assertEqual(config["exporters"]["loadbalancing"]["sending_queue"], {"enabled": False})
