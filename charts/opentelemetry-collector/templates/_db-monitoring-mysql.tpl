@@ -56,7 +56,6 @@
 {{- $_ := set $generated.processors $identity (dict "attributes" $resource) }}
 {{- $semconv := "transform/db_monitoring_mysql" }}
 {{- $_ := set $generated.processors $semconv $mysql.processors.semconv }}
-{{- $_ := set $generated.processors "batch/db_monitoring" dict }}
 {{- $options := dict }}
 {{- $defaults := dict "performance" $mysql.receivers.performance.collection_interval
     "health" $mysql.receivers.health.collection_interval "tables" $mysql.receivers.tables.collection_interval
@@ -87,7 +86,7 @@
 {{- $receivers = append $receivers $receiver }}
 {{- end }}
 {{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "engine" "mysql" "kind" "metrics") | fromYamlArray }}
-{{- $_ := set $generated.service.pipelines (printf "metrics/%s" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity $semconv "batch/db_monitoring") "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines (printf "metrics/%s" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity $semconv) "exporters" $exporters) }}
 {{- end }}
 {{- if or $top $samples $serverLogs.errorPaths $serverLogs.slowPaths }}
 {{- $users := list $target.username "otel" "otel_catalog" "rdsadmin" }}
@@ -128,7 +127,7 @@
 {{- $receivers = append $receivers $sampleReceiver }}
 {{- end }}
 {{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "engine" "mysql" "kind" "queries") | fromYamlArray }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_queries" $id) (dict "receivers" $receivers "processors" (append $processors "batch/db_monitoring") "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_queries" $id) (dict "receivers" $receivers "processors" $processors "exporters" $exporters) }}
 {{- end }}
 {{- if or $serverLogs.errorPaths $serverLogs.slowPaths }}
 {{- $_ := include "opentelemetry-collector.addDbMonitoringMysqlServerLogs" (dict
@@ -150,7 +149,7 @@
 {{- $_ := set $generated.processors $catalogProcessor $mysql.processors.catalog }}
 {{- $intervalProcessor := printf "transform/%s_catalog_interval" $id }}
 {{- $_ := set $generated.processors $intervalProcessor (dict "log_statements" (list (dict "context" "log" "statements" $statements))) }}
-{{- $processors := list "memory_limiter" $identity $catalogProcessor $intervalProcessor "batch/db_monitoring" }}
+{{- $processors := list "memory_limiter" $identity $catalogProcessor $intervalProcessor }}
 {{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "kind" "catalog") | fromYamlArray }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" $processors "exporters" $exporters) }}
 {{- end }}
@@ -174,7 +173,7 @@
 {{- $_ := set $.generated.processors $clean $.mysql.processors.cleanSQL }}
 {{- $processors = concat $processors (list $redact $clean) }}
 {{- end }}
-{{- $_ := set $.generated.service.pipelines (printf "logs/%s_%s" $.id $kind) (dict "receivers" (list $receiver) "processors" (append $processors "batch/db_monitoring") "exporters" $exporters) }}
+{{- $_ := set $.generated.service.pipelines (printf "logs/%s_%s" $.id $kind) (dict "receivers" (list $receiver) "processors" $processors "exporters" $exporters) }}
 {{- end }}
 {{- end }}
 {{- end }}

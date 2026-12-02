@@ -17,6 +17,16 @@ data:
       debug: {}
       otlp_grpc:
         endpoint: ${env:K8S_NODE_IP}:4317
+        sending_queue:
+          batch:
+            flush_timeout: 250ms
+            max_size: 2097152
+            min_size: 1048576
+            sizer: bytes
+          enabled: true
+          num_consumers: 10
+          queue_size: 209715200
+          sizer: bytes
         tls:
           insecure: true
     extensions:

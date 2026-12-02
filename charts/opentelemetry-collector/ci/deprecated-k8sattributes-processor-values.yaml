@@ -13,7 +13,6 @@ config:
       logs:
         processors:
           - memory_limiter
-          - batch
           - k8sattributes
 
 resources:

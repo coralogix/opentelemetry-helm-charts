@@ -79,7 +79,6 @@
 {{- $resource = append $resource (dict "key" $key "value" $value "action" "upsert") }}
 {{- end }}
 {{- $_ := set $generated.processors $identity (dict "attributes" $resource) }}
-{{- $_ := set $generated.processors "batch/db_monitoring" dict }}
 {{- $semconv := "transform/db_monitoring_postgresql" }}
 {{- $_ := set $generated.processors $semconv $postgresql.processors.semconv }}
 {{- $databases := $target.databases | default (list $target.connectDatabase) }}
@@ -125,7 +124,7 @@
 {{- $receivers = append $receivers $tables }}
 {{- end }}
 {{- $base := required "dbMonitoring metrics requires config.service.pipelines.metrics" $config.service.pipelines.metrics }}
-{{- $_ := set $generated.service.pipelines (printf "metrics/%s" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity $semconv "batch/db_monitoring") "exporters" $base.exporters) }}
+{{- $_ := set $generated.service.pipelines (printf "metrics/%s" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity $semconv) "exporters" $base.exporters) }}
 {{- end }}
 {{- if $queryLogs }}
 {{- $users := list $credentials.username "otel" "rdsadmin" "otel_catalog" }}
@@ -166,7 +165,7 @@
 {{- $_ := set $generated.receivers $sampleReceiver (mustMergeOverwrite (deepCopy $postgresql.receivers.queries) $native $options.querySamples (dict "events" $sampleEvents)) }}
 {{- $receivers = append $receivers $sampleReceiver }}
 {{- end }}
-{{- $processors := concat (list "memory_limiter") $queryProcessors (list $semconv "batch/db_monitoring") }}
+{{- $processors := concat (list "memory_limiter") $queryProcessors (list $semconv) }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_queries" $id) (dict "receivers" $receivers "processors" $processors "exporters" $exporters) }}
 {{- end }}
 {{- if $target.activitySnapshots.enabled }}
@@ -178,7 +177,7 @@
 {{- $_ := set $generated.processors $prepare $postgresql.processors.activity }}
 {{- $_ := set $generated.processors $redact $postgresql.processors.redactActivity }}
 {{- $_ := set $generated.processors $clean $postgresql.processors.cleanActivity }}
-{{- $processors := concat (list "memory_limiter") $queryProcessors (list $prepare $redact $clean $semconv "batch/db_monitoring") }}
+{{- $processors := concat (list "memory_limiter") $queryProcessors (list $prepare $redact $clean $semconv) }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_activity" $id) (dict "receivers" (list $receiver) "processors" $processors "exporters" $exporters) }}
 {{- end }}
 {{- if $target.rdsLogs.enabled }}
@@ -198,7 +197,7 @@
 {{- $filter := "filter/db_monitoring_rds_plans" }}
 {{- $_ := set $generated.processors $transform $postgresql.processors.rdsPlans }}
 {{- $_ := set $generated.processors $filter (dict "error_mode" "ignore" "logs" (dict "log_record" (list "attributes[\"postgresql.query_plan\"] == nil"))) }}
-{{- $processors := concat (list "memory_limiter" $transform $filter) $queryProcessors (list $semconv "batch/db_monitoring") }}
+{{- $processors := concat (list "memory_limiter" $transform $filter) $queryProcessors (list $semconv) }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_rds_plans" $id) (dict "receivers" (list $receiver) "processors" $processors "exporters" $exporters) }}
 {{- end }}
 {{- end }}
@@ -226,7 +225,7 @@
 {{- $catalogInterval := printf "transform/%s_catalog_interval" $id }}
 {{- $_ := set $generated.processors $catalogInterval (dict "log_statements" (list (dict "context" "log" "statements" $intervalStatements))) }}
 {{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "kind" "catalog") | fromYamlArray }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity $catalog $catalogInterval "batch/db_monitoring") "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity $catalog $catalogInterval) "exporters" $exporters) }}
 {{- end }}
 {{- end }}
 {{- if $root.Values.presets.dbMonitoring.mysql }}

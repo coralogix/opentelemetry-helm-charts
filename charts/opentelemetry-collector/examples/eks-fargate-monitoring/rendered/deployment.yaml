@@ -24,7 +24,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: af0ed2edc7ab5af114d2ba5735280dac843991ab553fb3826f9e2f2eb81c5f12
+        checksum/config: c748dfb9767015f27cbbf42bd2b039a3055629d852f4f9ed4a8fd728faf85635
         
       labels:
         app.kubernetes.io/name: cx-otel-collector-monitor

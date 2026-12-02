@@ -70,10 +70,6 @@ data:
         observe_nodes: true
         observe_pods: true
     processors:
-      batch:
-        send_batch_max_size: 2048
-        send_batch_size: 1024
-        timeout: 60s
       memory_limiter:
         check_interval: 5s
         limit_percentage: 80

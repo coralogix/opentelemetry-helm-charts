@@ -415,7 +415,6 @@ data:
           - filter/workflow-custom
           - resource/metadata
           - transform/kubernetes_transform
-          - batch
           receivers:
           - k8sobjects/resource_catalog
         metrics:

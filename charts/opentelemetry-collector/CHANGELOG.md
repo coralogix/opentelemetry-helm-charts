@@ -3,9 +3,13 @@
 ## OpenTelemetry Collector
 
 
-### v0.143.11 / 2026-12-02
+### v0.143.12 / 2026-12-02
 
 - [Feat] Add `presets.k8sControlPlaneMetrics.semconv` (default `true`), which maps raw Prometheus labels on control-plane metrics (`namespace`, `pod`, `uid`, `container`, `persistentvolumeclaim`, `node`) to OpenTelemetry semantic conventions (`k8s.namespace.name`, `k8s.pod.name`, `k8s.pod.uid`, `k8s.container.name`, `k8s.persistentvolumeclaim.name`, `k8s.node.name`) through a new `transform/control_plane_metrics` processor, matching the `kubeletPrometheusMetrics` preset. Set `semconv: false` to keep the raw Prometheus label names.
+
+### v0.143.11 / 2026-12-01
+
+- [Change] Move preset-managed batching from the `batch` processor to exporter queues. The load-balancing and OTLP presets expose queue settings and default to byte-based batching with a 2 MiB cap. See the [batch preset migration guide](./UPGRADING.md#migrate-from-the-batch-preset).
 
 ### v0.143.10 / 2026-11-25
 

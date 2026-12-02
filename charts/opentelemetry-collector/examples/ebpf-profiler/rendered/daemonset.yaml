@@ -22,7 +22,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 45d7c9ec3f22ec627731048fcfe0e304fb4fe697791f6aa70bba6f216ac713f1
+        checksum/config: 2a2ff558e23443dec7fe8091a8535cfeb2eb082aec5f00992d6330f03e5f0fcb
       labels:
         app.kubernetes.io/name: opentelemetry-collector
         app.kubernetes.io/instance: example
