@@ -556,6 +556,10 @@ presets:
     # Flipping this on activates controllerManager + scheduler + proxy + dns. etcd stays opt-in.
     enabled: false
     scrapeInterval: 30s
+    # When true (default), maps raw Prometheus labels on control-plane metrics to OpenTelemetry
+    # semantic conventions (e.g. namespace -> k8s.namespace.name, pod -> k8s.pod.name). Set false
+    # to keep the raw Prometheus label names.
+    semconv: true
     # Note: service.instance.id is `127.0.0.1:<port>` on every node for the loopback components. To tell nodes apart
     # in a backend, enable `presets.kubernetesAttributes` (k8s.node.name) or use k8s.pod.* instead.
     # Labels: component=kube-controller-manager + tier=control-plane (kubeadm) or k8s-app=kube-controller-manager (kops).
