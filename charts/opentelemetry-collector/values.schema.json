@@ -2854,7 +2854,8 @@
             },
             "scopeName": {
               "description": "Instrumentation scope name identifying eBPF profiler output.",
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             }
           }
         },
