@@ -1679,6 +1679,9 @@ Called from clusterrole.yaml, which always renders with the preset, so it also r
 {{- $config := mustMergeOverwrite (include "opentelemetry-collector.k8sControlPlaneMetricsConfig" $values | fromYaml) .config }}
 {{- $_ := set $config.service.pipelines.metrics "receivers" (append $config.service.pipelines.metrics.receivers "receiver_creator/control_plane" | uniq) }}
 {{- $_ := set $config.service "extensions" (append $config.service.extensions "k8s_observer/control_plane" | uniq) }}
+{{- if $values.presets.k8sControlPlaneMetrics.semconv }}
+{{- $_ := set $config.service.pipelines.metrics "processors" (append $config.service.pipelines.metrics.processors "transform/control_plane_metrics" | uniq) }}
+{{- end }}
 {{- $config | toYaml }}
 {{- end }}
 
@@ -1827,6 +1830,19 @@ receivers:
           k8s.pod.uid: '`uid`'
           k8s.namespace.name: '`namespace`'
       {{- end }}
+{{- if $cp.semconv }}
+processors:
+  transform/control_plane_metrics:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          # Map raw Prometheus labels on control-plane datapoints to OpenTelemetry semantic conventions.
+          {{- range $from, $to := dict "namespace" "k8s.namespace.name" "pod" "k8s.pod.name" "uid" "k8s.pod.uid" "container" "k8s.container.name" "persistentvolumeclaim" "k8s.persistentvolumeclaim.name" "node" "k8s.node.name" }}
+          - set(datapoint.attributes[{{ $to | quote }}], datapoint.attributes[{{ $from | quote }}]) where IsMatch(resource.attributes["service.name"], "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$") and datapoint.attributes[{{ $from | quote }}] != nil
+          - delete_key(datapoint.attributes, {{ $from | quote }}) where IsMatch(resource.attributes["service.name"], "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+          {{- end }}
+{{- end }}
 {{- end }}
 
 {{- define "opentelemetry-collector.applyMysqlConfig" -}}

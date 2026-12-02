@@ -1354,6 +1354,10 @@
               "description": "Scrape interval for every control plane component.",
               "type": "string"
             },
+            "semconv": {
+              "description": "When true (default), maps raw Prometheus labels on control-plane metrics to OpenTelemetry semantic conventions (e.g. namespace -> k8s.namespace.name, pod -> k8s.pod.name). Set false to keep the raw label names.",
+              "type": "boolean"
+            },
             "controllerManager": {
               "type": "object",
               "additionalProperties": false,
