@@ -996,11 +996,13 @@ entries, then the filter's matched annotations — deduped by tag_name, first en
 {{- define "opentelemetry-collector.profilesAnnotationFilterExtractAnnotations" -}}
 {{- $annotations := include "opentelemetry-collector.profilesAnnotationFilterAnnotations" .Values | fromYaml }}
 {{- $seenTagNames := list }}
-{{- /* user entries: emit the whole map verbatim (preserves key_regex etc.); helm map
-       ordering is alphabetical, which is fine for YAML maps */}}
+{{- /* user entries: emit the whole map verbatim (preserves key_regex etc., and
+       entries that omit tag_name — the collector derives their tag names) */}}
 {{- range $entry := .userExtractAnnotations | default (list) }}
-{{- if and $entry $entry.tag_name }}
+{{- if $entry }}
+{{- if $entry.tag_name }}
 {{- $seenTagNames = append $seenTagNames $entry.tag_name }}
+{{- end }}
 {{- toYaml (list $entry) | trimSuffix "\n" }}
 {{ "\n" }}
 {{- end }}
@@ -1018,8 +1020,9 @@ entries, then the filter's matched annotations — deduped by tag_name, first en
 {{- $tagName := printf "k8s.annotation.%s" $key }}
 {{- if not (has $tagName $seenTagNames) }}
 {{- $seenTagNames = append $seenTagNames $tagName }}
-{{- toYaml (list (dict "tag_name" $tagName "key" $key "from" "pod")) | trimSuffix "\n" }}
-{{ "\n" }}
+- tag_name: {{ $tagName | quote }}
+  key: {{ $key | quote }}
+  from: pod
 {{- end }}
 {{- end }}
 {{- end }}
