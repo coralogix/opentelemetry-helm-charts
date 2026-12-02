@@ -100,11 +100,16 @@ check-examples:
 				printf "Passed $${example}\n"; \
 			else \
 				printf "Failed $${example}. run 'make generate-examples' to re-render the example with the latest $${example}/values.yaml\n"; \
+				touch ./tmp/check-failed-$${chart_name}; \
 				exit 1; \
 			fi; \
 			rm -rf "$${EXAMPLE_TMP}" \
 		); \
 		echo "All examples passed for chart: $${chart_name}"; \
+		if [ -f ./tmp/check-failed-$${chart_name} ]; then \
+			rm -f ./tmp/check-failed-$${chart_name}; \
+			exit 1; \
+		fi; \
 	done
 
 .PHONY: update-operator-crds
