@@ -6,10 +6,10 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.136.6
+    helm.sh/chart: opentelemetry-collector-0.143.10
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
-    app.kubernetes.io/version: "0.156.0"
+    app.kubernetes.io/version: "0.165.0"
     app.kubernetes.io/managed-by: Helm
 data:
   relay: |
@@ -23,9 +23,8 @@ data:
         send_batch_max_size: 2048
         send_batch_size: 1024
         timeout: 1s
-      k8sattributes:
+      k8s_attributes:
         extract:
-          deployment_name_from_replicaset: true
           metadata:
           - k8s.namespace.name
           - k8s.deployment.name
@@ -142,7 +141,7 @@ data:
           - debug
           processors:
           - memory_limiter
-          - k8sattributes
+          - k8s_attributes
           - batch
           receivers:
           - otlp
@@ -151,7 +150,7 @@ data:
           - debug
           processors:
           - memory_limiter
-          - k8sattributes
+          - k8s_attributes
           - transform/prometheus
           - batch
           receivers:
@@ -162,7 +161,7 @@ data:
           - debug
           processors:
           - memory_limiter
-          - k8sattributes
+          - k8s_attributes
           - batch
           receivers:
           - otlp

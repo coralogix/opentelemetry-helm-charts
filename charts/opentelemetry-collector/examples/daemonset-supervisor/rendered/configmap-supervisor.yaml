@@ -6,10 +6,10 @@ metadata:
   name: example-opentelemetry-collector-supervisor
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.136.6
+    helm.sh/chart: opentelemetry-collector-0.143.10
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
-    app.kubernetes.io/version: "0.156.0"
+    app.kubernetes.io/version: "0.165.0"
     app.kubernetes.io/managed-by: Helm
 data:
   supervisor.yaml: |
@@ -25,7 +25,8 @@ data:
       reports_own_traces: true
       reports_health: true
       accepts_remote_config: true
-      reports_remote_config: true
+      accepts_restart_command: true
+      accepts_packages: true
     
     agent:
       executable: /otelcol-contrib

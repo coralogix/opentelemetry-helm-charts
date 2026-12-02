@@ -6,10 +6,10 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.136.6
+    helm.sh/chart: opentelemetry-collector-0.143.10
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
-    app.kubernetes.io/version: "0.156.0"
+    app.kubernetes.io/version: "0.165.0"
     app.kubernetes.io/managed-by: Helm
 data:
   relay: |
@@ -18,11 +18,14 @@ data:
     extensions:
       health_check:
         endpoint: ${env:MY_POD_IP}:13133
+      opamp:
+        reports_raw_config: true
     receivers:
       nop: null
     service:
       extensions:
       - health_check
+      - opamp
       pipelines:
         logs:
           exporters:

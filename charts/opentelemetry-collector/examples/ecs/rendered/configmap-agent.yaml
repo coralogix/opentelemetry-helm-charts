@@ -6,10 +6,10 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.136.6
+    helm.sh/chart: opentelemetry-collector-0.143.10
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
-    app.kubernetes.io/version: "0.156.0"
+    app.kubernetes.io/version: "0.165.0"
     app.kubernetes.io/managed-by: Helm
 data:
   relay: |
@@ -86,7 +86,11 @@ data:
           non_identifying_attributes:
             cx.agent.type: agent
             cx.cluster.name: 'ecs'
-            helm.chart.opentelemetry-collector.version: 0.136.6
+            cx.provider.name: aws
+            helm.chart.opentelemetry-collector.version: 0.143.10
+        capabilities:
+          accepts_restart_command: false
+        reports_raw_config: true
         server:
           http:
             endpoint: https://ingress./opamp/v1
@@ -249,9 +253,22 @@ data:
           - set(span.attributes["http.response.status_code"], span.attributes["http.status_code"])
             where span.attributes["http.response.status_code"] == nil and span.attributes["http.status_code"]
             != nil
+          - set(span.cache["rpc_status"], span.attributes["rpc.response.status_code"])
+            where span.attributes["rpc.response.status_code"] != nil
+          - set(span.cache["rpc_status"], span.attributes["rpc.status_code"]) where span.attributes["rpc.status_code"]
+            != nil
+          - 'set(span.cache["grpc_codes"], {"OK": 0, "CANCELLED": 1, "UNKNOWN": 2, "INVALID_ARGUMENT":
+            3, "DEADLINE_EXCEEDED": 4, "NOT_FOUND": 5, "ALREADY_EXISTS": 6, "PERMISSION_DENIED":
+            7, "RESOURCE_EXHAUSTED": 8, "FAILED_PRECONDITION": 9, "ABORTED": 10, "OUT_OF_RANGE":
+            11, "UNIMPLEMENTED": 12, "INTERNAL": 13, "UNAVAILABLE": 14, "DATA_LOSS": 15,
+            "UNAUTHENTICATED": 16}) where span.cache["rpc_status"] != nil'
+          - set(span.attributes["rpc.grpc.status_code"], span.cache["grpc_codes"][span.cache["rpc_status"]])
+            where span.attributes["rpc.grpc.status_code"] == nil and span.cache["rpc_status"]
+            != nil and (span.attributes["rpc.system"] == "grpc" or span.attributes["rpc.system.name"]
+            == "grpc") and span.cache["grpc_codes"][span.cache["rpc_status"]] != nil
     receivers:
       awsecscontainermetricsd: {}
-      filelog:
+      file_log:
         force_flush_period: 0
         include:
         - /hostfs/var/lib/docker/containers/*/*.log
@@ -288,13 +305,20 @@ data:
           to: resource["log.file.path"]
           type: move
         start_at: end
-      hostmetrics:
+      host_metrics:
         collection_interval: 30s
         root_path: /
         scrapers:
           cpu:
             metrics:
+              system.cpu.time:
+                attributes:
+                - cpu
+                - state
               system.cpu.utilization:
+                attributes:
+                - cpu
+                - state
                 enabled: true
           disk: null
           filesystem:
@@ -399,7 +423,7 @@ data:
           - resource/metadata
           - batch
           receivers:
-          - filelog
+          - file_log
           - otlp
         logs/resource_catalog:
           exporters:
@@ -411,7 +435,7 @@ data:
           - resourcedetection/region
           - transform/entity-event
           receivers:
-          - hostmetrics
+          - host_metrics
         metrics:
           exporters:
           - coralogix
@@ -423,7 +447,7 @@ data:
           - transform/prometheus
           - batch
           receivers:
-          - hostmetrics
+          - host_metrics
           - prometheus
           - awsecscontainermetricsd
           - otlp

@@ -197,19 +197,26 @@ validate_config() {
 
     # Create temporary config file
     local temp_config
-    temp_config=$(mktemp)
+    # Keep it under the checkout: Docker Desktop/Colima may not share $TMPDIR.
+    temp_config=$(mktemp "${SCRIPT_DIR}/.validate-config.XXXXXX")
     echo "$config_content" > "$temp_config"
 
     log "Validating configuration for: $example_name (${collector_binary##*/})"
+
+    # Validate the DB example without requiring its Kubernetes Secrets locally.
+    # The validate command checks configuration only; it does not connect to the DB.
+    if [[ "$example_name" == "db-monitoring" ]]; then
+        local -x ORDERS_DB_PASSWORD=validation-only INVENTORY_DB_PASSWORD=validation-only
+    fi
 
     local validation_output exit_code
     if [[ "$collector_binary" == docker:* ]]; then
         # eBPF profiler distribution: validate inside its published image.
         local image="${collector_binary#docker:}"
-        local args=(validate --config=/tmp/config.yaml)
+        local args=(validate --config=/tmp/otel-config.yaml)
         [[ -n "$feature_gates" ]] && args+=(--feature-gates="$feature_gates")
         validation_output=$(docker run --rm --network none \
-            -v "${temp_config}:/tmp/config.yaml:ro" \
+            -v "${temp_config}:/tmp/otel-config.yaml:ro" \
             "$image" "${args[@]}" </dev/null 2>&1)
         exit_code=$?
     else
@@ -316,6 +323,27 @@ main() {
             skipped=$((skipped + 1))
             total=$((total - 1))
             continue
+        fi
+
+        # Supervisor injects a local WS server into the child Collector config at
+        # runtime. The standalone validator sees only the chart's minimal config,
+        # so add a test endpoint to its temporary copy to validate the OpAMP
+        # extension and reports_raw_config field without changing rendered output.
+        if grep -q '^    reports_raw_config: true$' <<< "$config_content" &&
+            ! awk '
+                /^  opamp:$/ { in_opamp = 1; next }
+                /^  [^ ]/ { in_opamp = 0 }
+                in_opamp && /^    server:$/ { found = 1 }
+                END { exit !found }
+            ' <<< "$config_content"; then
+            config_content=$(awk '
+                { print }
+                $0 == "    reports_raw_config: true" {
+                    print "    server:"
+                    print "      ws:"
+                    print "        endpoint: ws://127.0.0.1:4318/v1/opamp"
+                }
+            ' <<< "$config_content")
         fi
         
         # Pick the distribution that actually owns the components in this config

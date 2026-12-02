@@ -83,6 +83,244 @@ config:
 
 The chart also provides several presets, detailed below, to help configure importantKubernetes components. For more details on each component, see [Kubernetes Collector Components](https://opentelemetry.io/docs/kubernetes/collector/components/).
 
+### Database monitoring
+
+> [!WARNING]
+> Database monitoring is highly experimental. It may introduce breaking changes, not work or be removed at any time.
+
+Use `presets.dbMonitoring` to monitor PostgreSQL and MySQL targets. Each target creates its own
+pipelines. Use one collector replica to avoid collecting the same database more than once.
+For a dedicated DB collector, disable OTLP and autoscaling. Use `rollout.strategy: Recreate`
+to avoid overlapping collectors during upgrades. Upgrades will have a short collection gap.
+The PostgreSQL preset supports password and AWS IAM database authentication.
+
+#### PostgreSQL
+
+```yaml
+mode: deployment
+replicaCount: 1
+presets:
+  dbMonitoring:
+    enabled: true
+    postgresql:
+      - name: orders
+        host: orders-db.example.com
+        username: otel
+        auth:
+          password: ${env:ORDERS_DB_PASSWORD}
+        instanceId: production/orders
+        databases: [orders, billing]
+extraEnvs:
+  - name: ORDERS_DB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: db-monitoring
+        key: orders-password
+```
+
+Create the Secret before deploying the chart. The password stays as an environment
+variable reference in the collector ConfigMap. Do not put a real password in chart values.
+
+Target names must be unique within `postgresql`. Use lowercase letters, digits, and
+hyphens. Names form the receiver and pipeline IDs. Reordering targets does not change
+those IDs. Set `instanceId` to a stable database identity. It becomes `cx.db.instance.id`.
+
+The port defaults to `5432`. `connectDatabase` defaults to `postgres`.
+`databases` defaults to `[connectDatabase]`. List the databases whose metrics and
+schemas you want to collect. Native query receivers collect across the instance and
+honor `excludeDatabases`. Instance health and settings can include other databases.
+
+TLS is enabled and verifies the server certificate and name by default. Use
+`tls.ca_file` for a private CA. Mount certificate files with `extraVolumes` and
+`extraVolumeMounts`. Client certificates use `tls.cert_file` and `tls.key_file`.
+Set `tls.insecure: true` only for a database connection that does not use TLS.
+The preset applies these settings to both native PostgreSQL and SQL receivers.
+
+Add database metadata through `resourceAttributes`, such as `k8s.cluster.name`,
+`k8s.namespace.name`, `k8s.statefulset.name`, or cloud attributes. These attributes describe
+the database. Database pipelines do not use the collector's host enrichment processors.
+The preset sets `db.system.name`, `server.address`, `server.port`, and `cx.db.instance.id`
+from the connection and identity fields.
+
+Configure schedules under `receivers` on each PostgreSQL target.
+
+| Receiver setting | Collection | Default interval | Enabled by |
+| --- | --- | --- | --- |
+| `receivers.performance` | Native PostgreSQL metrics | `60s` | `metrics.enabled` (on by default) |
+| `receivers.health` | Database health metrics | `60s` | `metrics.enabled` |
+| `receivers.tables` | Table metrics in each selected database | `5m` | `metrics.enabled` |
+| `receivers.querySamples` | Native active query samples (up to 20 per run) | `60s` | `querySamples.enabled` |
+| `receivers.activitySnapshots` | Session snapshots from `pg_stat_activity` | `10s` | `activitySnapshots.enabled` |
+| `receivers.topQueries` | Up to 200 top queries per run, with estimated plans | `60s` | `topQueries.enabled` |
+| `receivers.details` | Instance settings snapshot | `5m` | `catalog.enabled` |
+| `receivers.schema` | Schema snapshot in each selected database | `5m` | `catalog.enabled` |
+
+Each receiver accepts `collectionInterval`, `initialDelay`, and `timeout`.
+The target's `collectionInterval` overrides the defaults for performance, health,
+tables, and native query samples. Per-receiver settings take precedence.
+The instance snapshot starts after `30s` by default. Schema snapshots start after
+`3m` for self-hosted PostgreSQL and `30s` for RDS or Aurora. Catalog events report
+their receiver's collection interval.
+Activity snapshots run independently of native query samples and top queries.
+They require PostgreSQL 14 or later and a monitoring role with access to session
+details, such as a role with `pg_monitor`.
+Top queries and plans share a schedule. Set `topQueries.planCacheTTL` to change how
+long the receiver keeps a query plan in its cache. The default is `1h`.
+
+Each target requires a `username` and one method under `auth`. All receivers for
+the target use that login. Set the password under `auth.password`.
+
+For RDS or Aurora, set the database user in `username` and the AWS region in `auth.aws_iam.region`.
+Use the RDS endpoint and TLS. Configure the collector workload's IAM identity for
+`rds-db:connect` and grant the database user `rds_iam`.
+Set `instanceId` and `resourceAttributes.aws.rds.db_instance_identifier` to the RDS
+instance identifier. Include the AWS account, region, and platform resource
+attributes to link the data to the RDS integration.
+
+```yaml
+# Settings on a PostgreSQL target
+username: otel
+auth:
+  aws_iam:
+    region: us-east-1
+```
+
+See the [AWS IAM database auth extension](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/extension/dbauth/awsiamdbauthextension/README.md).
+
+The monitoring role needs `CONNECT` on each selected database and `pg_monitor`.
+The WAL size metric also needs `EXECUTE` on `pg_catalog.pg_ls_waldir()`.
+The database administrator must grant these permissions. The chart does not change the database.
+Top query collection needs `pg_stat_statements` loaded on the server and created in
+`connectDatabase`. See the [PostgreSQL receiver prerequisites](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.164.0/receiver/postgresqlreceiver/README.md).
+Query plans also need permission to access the referenced tables.
+By default, query events exclude the target login user, `otel`,
+`rdsadmin`, and `otel_catalog`. Set `excludeUsers` on the target to replace the
+list. Use `excludeUsers: []` to disable user filtering.
+Set `excludeDatabases` to exclude logical databases from native metrics, top
+queries, native samples, and per-database table and schema receivers. The default
+excludes `rdsadmin` for targets with an RDS endpoint, IAM database auth, RDS log
+collection, or `cloud.platform: aws_rds`. Set `excludeDatabases: []` to clear it.
+
+For RDS or Aurora PostgreSQL, enable `rdsLogs` on a target to collect actual
+query plans from its CloudWatch PostgreSQL log group. The receiver reads JSON
+`auto_explain` plans with a query ID and applies the target's query user exclusions.
+Configure PostgreSQL log exports and `auto_explain.log_format = json` on the database.
+Give the Collector's AWS identity `logs:FilterLogEvents` on the log group.
+See the [RDS log export guide](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_LogAccess.Concepts.PostgreSQL.html).
+
+```yaml
+# Settings on a PostgreSQL target
+rdsLogs:
+  enabled: true
+```
+
+The default group is `/aws/rds/instance/<name>/postgresql`, where `name` is the
+target name. Set `rdsLogs.logGroup` if the RDS instance identifier differs from
+the target name or if you use an Aurora cluster log group.
+`rdsLogs.region` defaults to `auth.aws_iam.region`. Set it explicitly for a
+password-authenticated target. `pollInterval` defaults to `30s` and
+`initialLookback` to `1m`. For an Aurora cluster log group, use `logStreams` to
+limit collection to the streams for the instances this target represents. This pipeline exports
+plan events to the same destinations as query samples and top queries.
+
+Catalog collection opens a direct connection to each selected database. It does not
+need `dblink`. It emits one `db.instance` entity per target and one `db.schema` entity
+per database. Schema entity IDs include both the instance ID and `db.namespace`.
+Each schema snapshot contains at most 300 tables or views and reports truncation.
+Schemas from different databases remain separate, even when their definitions match.
+
+Metrics use the exporters from `config.service.pipelines.metrics`. Query events use the
+exporters from `config.service.pipelines.logs`. Keep those base pipelines configured for
+the features you enable, even when OTLP is disabled. After the DB pipelines inherit their
+exporters, the chart removes pipelines without receivers or exporters. This keeps the
+DB pipelines and any collector self metrics without an unused OTLP receiver.
+For each Coralogix destination, the preset sends query samples, top queries, and
+plans to subsystem `postgresql-slow-queries`. It sends catalog events with
+application `resource`, subsystem `catalog`, and the metadata ingress header.
+PostgreSQL query events use `event.name`, `postgresql.queryid`, and
+`postgresql.query_plan` when a plan is available. Sample and plan events with
+SQLCommenter trace context include `trace.id` and `span.id`.
+Other exporters receive both kinds of events as logs.
+
+Use `config` to override a generated receiver or pipeline. For example, the metrics
+receiver for target `orders` is `postgresql/db_monitoring_postgresql_orders_metrics`.
+See [the dedicated collector example](examples/db-monitoring/values.yaml). It disables the
+OTLP receiver, Service, and OTLP ports. It uses one replica with `Recreate` updates.
+
+#### MySQL
+
+Add targets under `presets.dbMonitoring.mysql`. The preset targets MySQL 8.0 and
+8.4 with `performance_schema` enabled. Each target needs `name`, `host`,
+`username`, `auth`, and `instanceId`. The default port is `3306`.
+For RDS, use the RDS instance identifier as `instanceId` and include its AWS
+identity in `resourceAttributes`. The [MySQL example](examples/db-monitoring-mysql/values.yaml)
+shows a self-hosted target and an RDS target.
+
+Set `auth.password` to use one login for all receivers. Set `auth.aws_iam.region`
+for native MySQL receivers on RDS. For any SQL collection with IAM, set
+`sqlAuth.username` and `sqlAuth.password`. The Collector's `sql_query` receiver
+requires a password for MySQL. You can also use `sqlAuth` with password
+authentication to give SQL collection its own login.
+
+TLS verifies the host and certificate by default. For a private CA or RDS CA,
+set `tls.ca_file` for the native receiver and add the CA to the Collector's
+system trust store for the SQL receiver. The example mounts the RDS CA and sets
+`SSL_CERT_FILE`. Set `tls.insecure: true` for a self-hosted database without TLS.
+For IAM, enable IAM authentication on the database, configure the MySQL user
+for `AWSAuthenticationPlugin`, and give the Collector's AWS identity
+`rds-db:connect`.
+
+| Receiver setting | Collection | Default interval | Enabled by |
+| --- | --- | --- | --- |
+| `receivers.performance` | Native MySQL metrics | `60s` | `metrics.enabled` (on by default) |
+| `receivers.health` | Auto-increment usage, fragmentation, free space, binlog sizes | `60s` | `metrics.enabled` |
+| `receivers.tables` | InnoDB table analyze age | `5m` | `metrics.enabled` |
+| `receivers.querySamples` | Up to 20 native query samples | `60s` | `querySamples.enabled` |
+| `receivers.topQueries` | Up to 50 top queries from a 360-second lookback | `60s` | `topQueries.enabled` |
+| `receivers.details` | Instance settings and replication channels | `5m` | `catalog.enabled` |
+| `receivers.schema` | Schema snapshot across databases | `5m` | `catalog.enabled` |
+
+Each receiver accepts `collectionInterval`, `initialDelay`, and `timeout`. MySQL
+catalog receivers start after `30s` and report their configured intervals in
+catalog events. A target's `collectionInterval` overrides the defaults for
+performance, health, tables, and samples. Per-receiver values take precedence.
+Set `topQueries.planEvents: true` to emit estimated plans as separate
+`db.server.query_plan` events. The native receiver can attach plans inline
+when this setting is off. Plans use the same receiver schedule and a cache
+with a default TTL of `1h`.
+
+The MySQL account needs access to `performance_schema`, process status, and
+replica status for native collection. SQL health also needs access to
+`mysql.innodb_table_stats` and `SHOW BINARY LOGS`. Catalog collection reads
+`mysql.component`, `performance_schema`, and visible application schemas.
+Estimated plans require privileges for the statements you want to explain.
+The preset uses the Collector receiver's MySQL permissions and does not create
+database accounts. See the [MySQL receiver prerequisites](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/receiver/mysqlreceiver/README.md).
+
+Set `excludeUsers` to replace the login exclusions. The default excludes both
+configured logins, `otel`, `otel_catalog`, and `rdsadmin`. The preset also
+filters MySQL monitoring statements by SQL text. It sends Coralogix metrics to
+`mysql`, query events to `mysql-slow-queries`, and catalog events to
+`resource/catalog`.
+
+For self-hosted MySQL, mount the log directory read-only and set
+`serverLogs.errorPaths` for JSON error logs or `serverLogs.slowPaths` for
+`FILE` slow query logs. You can configure the file `pollInterval` and `startAt`.
+The default reads existing records from the beginning. The preset redacts
+slow-query text and sends server logs to `mysql-logs`. See the MySQL guides for
+[JSON error logs](https://dev.mysql.com/doc/refman/8.4/en/error-log-json.html)
+and [slow query logs](https://dev.mysql.com/doc/refman/8.4/en/slow-query-log.html).
+
+If you enable Fleet Management with Supervisor, set
+`presets.fleetManagement.supervisor.minimalCollectorConfig: false` to keep the DB preset
+in the generated configuration. Minimal mode replaces all collection presets.
+
+To check this preset, run `python3 -m unittest discover -s tests -v` with Helm and PyYAML
+installed. Set `OTELCOL_BINARY` to the collector version in `Chart.yaml` to validate all three modes.
+Set `DB_MONITORING_TEST_DSN` to a scratch PostgreSQL database to run the SQL checks.
+That test creates and removes a uniquely named schema. Its database role needs
+`CREATE`, `pg_monitor`, and access to `pg_ls_waldir()`.
+
 ### Configuration for Resource Detection
 
 The resource detection preset can add infrastructure metadata such as the host ID and cloud provider attributes to your telemetry. To enable it, set `presets.resourceDetection.enabled` to `true`.
@@ -252,9 +490,9 @@ The collector can tail the macOS system log file by enabling the
 `macosSystemLogs` preset. When enabled, the chart adds a dedicated
 `filelog/macos-system-log` receiver to the logs pipeline. The receiver reads
 from `/var/log/system.log` by default and normalizes each entry into the log
-body using the `syslog_parser` operator in `rfc3164` mode with
-`allow_skip_pri_header: true` so macOS log lines without `<PRI>` prefixes are
-accepted, and `location: Local` so timestamp parsing matches the local macOS
+body using a macOS-specific `regex_parser` (with `[\s\S]*` message capture) so
+multiline stack-trace continuations grouped by `filelog` multiline stay intact.
+Timestamps are parsed with `location: Local` so they match the local macOS
 timezone.
 
 This preset is disabled by default and is intended for standalone macOS nodes
@@ -321,6 +559,49 @@ presets:
     enabled: true
 ```
 
+### Configuration for Retrieving Kubelet Prometheus Metrics
+
+The collector can be configured to scrape the kubelet's own Prometheus endpoint (`/metrics`) on the local node. This covers kubelet health metrics such as running pods and containers, PLEG and runtime operation latencies, evictions, certificate TTLs, and volume stats. It complements `kubeletMetrics` (`/stats/summary`) and `kubernetesExtraMetrics` (`/metrics/cadvisor`).
+
+This feature is disabled by default. By default only a curated set of kubelet health metrics is kept; set `scrapeAll: true` to keep every metric the kubelet exposes. Kubelet labels are mapped to OpenTelemetry semantic conventions (for example `namespace` → `k8s.namespace.name`, `pod` → `k8s.pod.name`, `persistentvolumeclaim` → `k8s.persistentvolumeclaim.name`). Set `semconv: false` to keep the raw Prometheus label names. `k8s.node.name` is always added to the resource.
+
+```yaml
+mode: daemonset
+presets:
+  kubeletPrometheusMetrics:
+    enabled: true
+    scrapeAll: false
+    semconv: true
+```
+
+### Configuration for Retrieving Control Plane Metrics
+
+The collector can scrape the self-managed Kubernetes control plane: kube-controller-manager, kube-scheduler, kube-proxy, DNS (CoreDNS, and optionally the NodeLocal DNSCache addon) and etcd. It complements `kubernetesApiServerMetrics`: apiserver coverage lives in `kubernetesApiServerMetrics`, so it is deliberately not scraped twice.
+
+This feature is disabled by default and has hard requirements, checked when the chart renders:
+
+- `mode: daemonset`. Targets are node-local: each agent scrapes only the control plane pods running on its own node.
+- `hostNetwork: true` (for the loopback components: controllerManager, scheduler, proxy, etcd). kubeadm binds the controller-manager, scheduler, kube-proxy and etcd metrics endpoints to `127.0.0.1`, so the agent scrapes `127.0.0.1:<port>` from the host network namespace.
+- A toleration for the control-plane taint, so an agent runs on the control-plane nodes. The preset does not add it, see `examples/daemonset-control-plane-metrics`.
+
+Enabling the preset activates controller-manager, scheduler, kube-proxy and DNS. etcd is opt-in (`etcd.enabled: true`), and NodeLocal DNSCache is opt-in too (`dns.nodeLocal.enabled: true`). Each component accepts `enabled`; etcd also takes `port`/`skipVerify`/`secret`; dns takes `nodeLocal.enabled`. The preset ships every metric a component exposes (no filtering; expect a few hundred series per enabled component per node). By default etcd is scraped over plain http on `127.0.0.1:2381` (loopback-only on kubeadm, no Secret needed); set `etcd.secret` to the name of an existing Secret (plus the key names of the client certificate, key and CA inside it) to scrape `:2379` over mTLS. **Warning:** on kubeadm the commonly suggested `healthcheck-client` certificate is cluster-admin equivalent (etcd has no RBAC, so it can read and write every Secret); prefer the plain-http listener, or use a least-privilege client certificate.
+
+Targets, ports and pod label rules are not configurable through values. To change them (for example kube-proxy pods without the `k8s-app` label, which some kops configurations use, or etcd-manager on kops), deep-merge your own entry for the same receiver (such as `prometheus/proxy`) into `config.receivers["receiver_creator/control_plane"].receivers`. CoreDNS is also scraped by `prometheusAnnotationDiscovery` when service rules are enabled, because the kubeadm kube-dns Service carries `prometheus.io/scrape`: disable `dns` here in that case (see the note in `values.yaml`).
+
+controller-manager and scheduler are scraped over https with the ServiceAccount token, which the chart's ClusterRole authorizes through `nonResourceURLs: ["/metrics"]`. If a component shows no data, the failure mode tells where to look: connection refused means the component is not on loopback or `hostNetwork` is off, a TLS failure means the scheme or certificate is wrong, 401 means the token was not accepted, 403 means the RBAC grant is missing. On managed control planes (EKS, GKE, AKS) controller-manager, scheduler and etcd are hidden: no pod matches and they stay silent (the chart prints a warning in NOTES), while kube-proxy and DNS work. k3s and RKE2 embed the control plane and are not supported. On OpenShift this preset finds nothing (no kube-system kube-proxy/CoreDNS; controller-manager, scheduler and etcd metrics require operator-reserved TLS client certificates); API server coverage is `kubernetesApiServerMetrics`, and hostNetwork DaemonSets need the `hostnetwork` SCC. The support matrix is documented in `values.yaml`.
+
+```yaml
+mode: daemonset
+hostNetwork: true
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+presets:
+  k8sControlPlaneMetrics:
+    enabled: true
+```
+
 ### Configuration for Kubernetes Cluster Metrics
 
 The collector can be configured to collects cluster-level metrics from the Kubernetes API server. A single instance of this receiver can be used to monitor a cluster.
@@ -383,6 +664,78 @@ mode: daemonset
 presets:
   hostMetrics:
     enabled: true
+```
+
+#### Hardened mode
+
+By default, the preset mounts the host root at `/hostfs`. This keeps the existing
+chart behavior. To reduce host access on Linux, enable hardened mode:
+
+```yaml
+mode: daemonset
+presets:
+  hostMetrics:
+    enabled: true
+  hardenedMode:
+    enabled: true
+```
+
+For a standard Linux Kubernetes deployment, hardened mode mounts only the host
+paths used by the configured scrapers: `/dev`, `/proc`, `/run/udev/data`, and
+`/sys`. It does not mount the host root or the host `/etc` directory.
+
+In this mode the filesystem scraper is disabled by default. The `/hostfs`
+directory is not host-backed anymore. Only its children, like `/hostfs/proc`
+and so on are mounts. The filesystem scraper would end up getting container overlay
+filesystem information when trying to inspect `/hostfs` instead of the host filesystem.
+
+To collect a host filesystem, mount it at the same path below `/hostfs` and enable
+the filesystem scraper. For example, to collect `/data`:
+
+```yaml
+mode: daemonset
+
+presets:
+  hostMetrics:
+    enabled: true
+  hardenedMode:
+    enabled: true
+
+extraVolumes:
+  - name: host-data
+    hostPath:
+      path: /data
+
+extraVolumeMounts:
+  - name: host-data
+    mountPath: /hostfs/data
+    readOnly: true
+
+config:
+  receivers:
+    host_metrics:
+      scrapers:
+        filesystem:
+          include_mount_points:
+            match_type: strict
+            mount_points:
+              - /data
+```
+
+The value under `extraVolumeMounts.mountPath` must be `/hostfs` followed by the
+host mount point. Add each extra host filesystem to both the volume configuration
+and `include_mount_points`.
+
+By default, the preset includes the `cpu` and `state` attributes on `system.cpu.time` and
+`system.cpu.utilization`. This preserves one metric series per logical CPU. To use the
+Collector v0.157.0 and later default that aggregates metrics across logical CPUs, configure:
+
+```yaml
+presets:
+  hostMetrics:
+    enabled: true
+    cpuAttributes:
+      - state
 ```
 
 ### Configuration for Prometheus Multi-Target Scraping
@@ -759,6 +1112,25 @@ To override this behavior and retain the Collector configuration according to th
 When supervisor mode is enabled, `command.extraArgs` is passed to the managed Collector via the supervisor
 configuration's `agent.args` field instead of being appended to the `opampsupervisor` container command.
 
+Supervisor-managed Collectors accept Fleet Management restart commands by default. For a direct Collector-to-Fleet-Management connection, restart commands remain disabled unless explicitly enabled:
+
+```yaml
+presets:
+  fleetManagement:
+    acceptsRestartCommand: true
+```
+
+The Supervisor has both the `AcceptsPackages` and `ReportsPackageStatuses` OpAMP capabilities enabled
+by default. This allows Collector upgrades to be triggered remotely via the Fleet Management.
+To disable both capabilities, set:
+
+```yaml
+presets:
+  fleetManagement:
+    supervisor:
+      collectorUpgrades: false
+```
+
 #### Initial fallback configuration
 
 Whenever a new Collector starts and it cannot reach the Fleet Manager to receive remote configuration, the Supervisor can optionally provide an initial fallback configuration to the Collector to ensure that it has a valid configuration to start from. When connection to the Fleet Manager is restored, this configuration will be dropped in favor of the remote configuration received from the Fleet Manager, even if such remote configuration is empty.
@@ -767,7 +1139,7 @@ To enable this behavior, set `presets.fleetManagement.supervisor.initialFallback
 
 - Files: can be used with an explicit `file:` prefix (i.e. `file:/etc/otel/configs:prod.yaml`) or with the path directly (i.e. `/etc/otel/configs.prod.yaml` or `./config.prod.yaml`).
 - Environment variables: can be used with an explicit `env:` prefix (i.e. `env:CONFIG_PATH`).
-- S3: can be used with an explicit `s3://` prefix (i.e. `s3://my-bucket/configs/prod.yaml`). It uses the same environment variables as the AWS CLI to authenticate and access the bucket. 
+- S3: can be used with an explicit `s3://` prefix (i.e. `s3://my-bucket/configs/prod.yaml`). It uses the same environment variables as the AWS CLI to authenticate and access the bucket.
 - Objstore: a special provider created by Coralogix based on the Thanos Objstore. It offers access to many different object storage providers. It can be used with the explicit `objstore:` prefix (i.e. `objstore:my-config`). It accepts a `type` query parameter to specify the underlying object storage provider (i.e. `objstore:my-config?type=GCS`). Further configuration can be provided through a ConfigMap, as described in the next section.
 
 #### Objstore provider configuration

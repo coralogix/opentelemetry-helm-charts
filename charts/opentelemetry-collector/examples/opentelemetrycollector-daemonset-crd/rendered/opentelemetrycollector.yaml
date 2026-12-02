@@ -5,10 +5,10 @@ kind: OpenTelemetryCollector
 metadata:
   name: example-opentelemetry-collector
   labels:
-    helm.sh/chart: opentelemetry-collector-0.136.6
+    helm.sh/chart: opentelemetry-collector-0.143.10
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
-    app.kubernetes.io/version: "0.156.0"
+    app.kubernetes.io/version: "0.165.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   managementState: "managed"
@@ -18,7 +18,7 @@ spec:
     runAsGroup: 0
   securityContext:
     privileged: true
-  image: "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.156.0"
+  image: "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.165.0"
   imagePullPolicy: IfNotPresent
   ports:
     - name: jaeger-binary
@@ -118,9 +118,8 @@ spec:
       health_check:
         endpoint: ${env:MY_POD_IP}:13133
     processors:
-      k8sattributes:
+      k8s_attributes:
         extract:
-          deployment_name_from_replicaset: true
           metadata:
           - k8s.namespace.name
           - k8s.deployment.name
@@ -234,11 +233,14 @@ spec:
           - delete_key(datapoint.attributes, "otel_scope_name") where datapoint.attributes["service.name"]
             == "opentelemetry-collector"
     receivers:
-      filelog:
-        exclude: []
+      file_log:
+        exclude:
+        - /var/log/pods/*/*/*.gz
+        - /var/log/pods/*/*/*.tmp
         force_flush_period: 0
         include:
         - /var/log/pods/*/*/*.log
+        - /var/log/pods/*/*/*.log.*
         include_file_name: false
         include_file_path: true
         operators:
@@ -302,7 +304,7 @@ spec:
           type: add
           value: ""
         - parse_from: attributes["log.file.path"]
-          regex: ^.*\/(?P<namespace>[^_]+)_(?P<pod_name>[^_]+)_(?P<uid>[a-f0-9\-]+)\/(?P<container_name>[^\._]+)\/(?P<restart_count>\d+)\.log$
+          regex: ^.*\/(?P<namespace>[^_]+)_(?P<pod_name>[^_]+)_(?P<uid>[a-f0-9\-]+)\/(?P<container_name>[^\._]+)\/(?P<restart_count>\d+)\.log(\.\d{8}-\d{6})?$
           type: regex_parser
         - from: attributes.stream
           to: attributes["log.iostream"]
@@ -392,13 +394,20 @@ spec:
           enabled: true
         start_at: beginning
         storage: file_storage
-      hostmetrics:
+      host_metrics:
         collection_interval: '30s'
         root_path: /hostfs
         scrapers:
           cpu:
             metrics:
+              system.cpu.time:
+                attributes:
+                - cpu
+                - state
               system.cpu.utilization:
+                attributes:
+                - cpu
+                - state
                 enabled: true
           disk: null
           filesystem:
@@ -479,9 +488,9 @@ spec:
           processors:
           - memory_limiter
           - resource/metadata
-          - k8sattributes
+          - k8s_attributes
           receivers:
-          - filelog
+          - file_log
           - otlp
         metrics:
           exporters:
@@ -489,11 +498,11 @@ spec:
           processors:
           - memory_limiter
           - resource/metadata
-          - k8sattributes
+          - k8s_attributes
           - transform/kubeletstatscpu
           - transform/prometheus
           receivers:
-          - hostmetrics
+          - host_metrics
           - kubeletstats
           - prometheus
           - otlp
@@ -503,7 +512,7 @@ spec:
           processors:
           - memory_limiter
           - resource/metadata
-          - k8sattributes
+          - k8s_attributes
           receivers:
           - otlp
       telemetry:

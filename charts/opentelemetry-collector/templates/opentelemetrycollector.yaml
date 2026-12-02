@@ -95,13 +95,13 @@ spec:
         fieldRef:
           fieldPath: metadata.name
     {{- end }}
-    {{- if and .Values.presets.kubernetesAttributes.enabled (or (eq .Values.mode "daemonset") .Values.presets.kubernetesAttributes.nodeFilter.enabled) }}
+    {{- if or .Values.presets.kubeletPrometheusMetrics.enabled .Values.presets.k8sControlPlaneMetrics.enabled (and .Values.presets.kubernetesAttributes.enabled (or (eq .Values.mode "daemonset") .Values.presets.kubernetesAttributes.nodeFilter.enabled)) }}
     - name: K8S_NODE_NAME
       valueFrom:
         fieldRef:
           fieldPath: spec.nodeName
     {{- end }}
-    {{- if .Values.presets.kubeletMetrics.enabled }}
+    {{- if or .Values.presets.kubeletMetrics.enabled .Values.presets.kubeletPrometheusMetrics.enabled }}
     - name: K8S_NODE_IP
       valueFrom:
         fieldRef:
@@ -148,6 +148,11 @@ spec:
       subPath: {{ .subPath }}
       {{- end }}
     {{- end }}
+    {{- if and .Values.presets.k8sControlPlaneMetrics.enabled .Values.presets.k8sControlPlaneMetrics.etcd.enabled .Values.presets.k8sControlPlaneMetrics.etcd.secret.name }}
+    - name: control-plane-etcd
+      mountPath: /etc/otelcol/control-plane-etcd
+      readOnly: true
+    {{- end }}
     {{- if .Values.presets.logsCollection.enabled }}
     - name: varlogpods
       mountPath: /var/log/pods
@@ -161,10 +166,32 @@ spec:
     {{- end }}
     {{- end }}
     {{- if .Values.presets.hostMetrics.enabled }}
+    {{- if and .Values.presets.hardenedMode.enabled (not .Values.isWindows) }}
+    {{- if and (ne .Values.distribution "ecs") (ne .Values.distribution "standalone") (ne .Values.distribution "macos") }}
+    - name: host-dev
+      mountPath: /hostfs/dev
+      readOnly: true
+    - name: host-proc
+      mountPath: /hostfs/proc
+      readOnly: true
+    - name: host-run-udev-data
+      mountPath: /hostfs/run/udev/data
+      readOnly: true
+    - name: host-sys
+      mountPath: /hostfs/sys
+      readOnly: true
+    {{- end }}
+    {{- else }}
     - name: hostfs
       mountPath: /hostfs
       readOnly: true
       mountPropagation: HostToContainer
+    {{- end }}
+    {{- end }}
+    {{- if and .Values.presets.hardenedMode.enabled .Values.presets.ecsLogsCollection.enabled (not .Values.isWindows) }}
+    - name: hostfs-varlibdockercontainers
+      mountPath: /hostfs/var/lib/docker/containers
+      readOnly: true
     {{- end }}
     {{- if and .Values.presets.ebpfProfiler.enabled (not .Values.isWindows) }}
     - name: lsb-release
@@ -208,6 +235,11 @@ spec:
       secret:
         secretName: {{ .secretName }}
     {{- end }}
+    {{- if and .Values.presets.k8sControlPlaneMetrics.enabled .Values.presets.k8sControlPlaneMetrics.etcd.enabled .Values.presets.k8sControlPlaneMetrics.etcd.secret.name }}
+    - name: control-plane-etcd
+      secret:
+        secretName: {{ .Values.presets.k8sControlPlaneMetrics.etcd.secret.name }}
+    {{- end }}
     {{- if .Values.presets.logsCollection.enabled  }}
     - name: varlogpods
       hostPath:
@@ -223,9 +255,31 @@ spec:
         path: /var/lib/docker/containers
     {{- end }}
     {{- if .Values.presets.hostMetrics.enabled }}
+    {{- if and .Values.presets.hardenedMode.enabled (not .Values.isWindows) }}
+    {{- if and (ne .Values.distribution "ecs") (ne .Values.distribution "standalone") (ne .Values.distribution "macos") }}
+    - name: host-dev
+      hostPath:
+        path: /dev
+    - name: host-proc
+      hostPath:
+        path: /proc
+    - name: host-run-udev-data
+      hostPath:
+        path: /run/udev/data
+    - name: host-sys
+      hostPath:
+        path: /sys
+    {{- end }}
+    {{- else }}
     - name: hostfs
       hostPath:
         path: /
+    {{- end }}
+    {{- end }}
+    {{- if and .Values.presets.hardenedMode.enabled .Values.presets.ecsLogsCollection.enabled (not .Values.isWindows) }}
+    - name: hostfs-varlibdockercontainers
+      hostPath:
+        path: /var/lib/docker/containers
     {{- end }}
     {{- if and .Values.presets.ebpfProfiler.enabled (not .Values.isWindows) }}
     - name: lsb-release
@@ -253,6 +307,10 @@ spec:
     {{- if .Values.extraVolumes }}
     {{- toYaml .Values.extraVolumes | nindent 4 }}
     {{- end }}
+  {{- if .Values.initContainers }}
+  initContainers:
+    {{- tpl (toYaml .Values.initContainers) . | nindent 4 }}
+  {{- end }}
   {{- with .Values.nodeSelector }}
   nodeSelector:
   {{- toYaml . | nindent 4 }}

@@ -51,11 +51,14 @@ receivers:
 exporters:
   nop:
 extensions:
+  opamp:
+    reports_raw_config: true
   health_check:
     endpoint: {{ include "opentelemetry-collector.envEndpoint" (dict "env" "MY_POD_IP" "port" "13133" "context" .) | quote }}
 service:
   extensions:
     - health_check
+    - opamp
   telemetry:
     logs:
       encoding: json
@@ -173,6 +176,12 @@ Build config file for daemonset OpenTelemetry Collector
 {{- if .Values.presets.kubernetesApiServerMetrics.enabled }}
 {{- $config = (include "opentelemetry-collector.applyKubernetesApiServerMetrics" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
+{{- if .Values.presets.kubeletPrometheusMetrics.enabled }}
+{{- $config = (include "opentelemetry-collector.applyKubeletPrometheusMetrics" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- end }}
+{{- if .Values.presets.k8sControlPlaneMetrics.enabled }}
+{{- $config = (include "opentelemetry-collector.applyK8sControlPlaneMetrics" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- end }}
 {{- if .Values.presets.clusterMetrics.enabled }}
 {{- $config = (include "opentelemetry-collector.applyClusterMetricsConfig" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
@@ -210,8 +219,14 @@ Build config file for daemonset OpenTelemetry Collector
 {{- if .Values.presets.semconv.enabled }}
 {{- $config = (include "opentelemetry-collector.applySemconvConfig" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
+{{- if .Values.presets.dbSemConv.enabled }}
+{{- $config = (include "opentelemetry-collector.applyDbSemConvConfig" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- end }}
 {{- if .Values.presets.transactions.enabled }}
 {{- $config = (include "opentelemetry-collector.applyTransactionsConfig" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- end }}
+{{- if .Values.presets.dbMonitoring.enabled }}
+{{- $config = (include "opentelemetry-collector.applyDbMonitoringConfig" (dict "root" . "config" $config) | fromYaml) }}
 {{- end }}
 {{- if .Values.extraConfig }}
 {{- $config = (include "opentelemetry-collector.applyExtraConfig" (dict "Values" $data "config" $config) | fromYaml) }}
@@ -321,10 +336,13 @@ Build config file for daemonset OpenTelemetry Collector
 {{- end }}
 {{- $config = (include "opentelemetry-collector.applyBatchProcessorAsLast" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- $config = (include "opentelemetry-collector.applyMemoryLimiterProcessorAsFirst" (dict "Values" $data "config" $config) | fromYaml) }}
-{{- $config = (include "opentelemetry-collector.removePipelinesWithoutExporters" (dict "config" $config) | fromYaml) }}
+{{- $config = (include "opentelemetry-collector.removeEmptyPipelines" (dict "config" $config) | fromYaml) }}
 {{- $supervisorEnabled := and (.Values.presets.fleetManagement.enabled) (.Values.presets.fleetManagement.supervisor.enabled) }}
 {{- if and ($supervisorEnabled) (.Values.presets.fleetManagement.supervisor.minimalCollectorConfig) }}
 {{- $config = include "opentelemetry-collector.supervisorCollectorConfig" . | fromYaml }}
+{{- end }}
+{{- if .Values.rewriteDeprecatedComponentNames }}
+{{- $config = (include "opentelemetry-collector.rewriteDeprecatedComponentNames" (dict "config" $config "root" .) | fromYaml) }}
 {{- end }}
 {{- tpl (toYaml $config) . }}
 {{- end }}
@@ -396,6 +414,9 @@ Build config file for deployment OpenTelemetry Collector
 {{- if .Values.presets.kubernetesApiServerMetrics.enabled }}
 {{- $config = (include "opentelemetry-collector.applyKubernetesApiServerMetrics" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
+{{- if .Values.presets.kubeletPrometheusMetrics.enabled }}
+{{- $config = (include "opentelemetry-collector.applyKubeletPrometheusMetrics" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- end }}
 {{- if .Values.presets.metadata.enabled }}
 {{- $config = (include "opentelemetry-collector.applyMetadataConfig" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
@@ -436,8 +457,14 @@ Build config file for deployment OpenTelemetry Collector
 {{- if .Values.presets.semconv.enabled }}
 {{- $config = (include "opentelemetry-collector.applySemconvConfig" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
+{{- if .Values.presets.dbSemConv.enabled }}
+{{- $config = (include "opentelemetry-collector.applyDbSemConvConfig" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- end }}
 {{- if .Values.presets.transactions.enabled }}
 {{- $config = (include "opentelemetry-collector.applyTransactionsConfig" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- end }}
+{{- if .Values.presets.dbMonitoring.enabled }}
+{{- $config = (include "opentelemetry-collector.applyDbMonitoringConfig" (dict "root" . "config" $config) | fromYaml) }}
 {{- end }}
 {{- if .Values.extraConfig }}
 {{- $config = (include "opentelemetry-collector.applyExtraConfig" (dict "Values" $data "config" $config) | fromYaml) }}
@@ -492,21 +519,26 @@ Build config file for deployment OpenTelemetry Collector
 {{- end }}
 {{- $config = (include "opentelemetry-collector.applyBatchProcessorAsLast" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- $config = (include "opentelemetry-collector.applyMemoryLimiterProcessorAsFirst" (dict "Values" $data "config" $config) | fromYaml) }}
-{{- $config = (include "opentelemetry-collector.removePipelinesWithoutExporters" (dict "config" $config) | fromYaml) }}
+{{- $config = (include "opentelemetry-collector.removeEmptyPipelines" (dict "config" $config) | fromYaml) }}
 {{- $supervisorEnabled := and (.Values.presets.fleetManagement.enabled) (.Values.presets.fleetManagement.supervisor.enabled) }}
 {{- if and ($supervisorEnabled) (.Values.presets.fleetManagement.supervisor.minimalCollectorConfig) }}
 {{- $config = include "opentelemetry-collector.supervisorCollectorConfig" .  | fromYaml }}
 {{- end }}
+{{- if .Values.rewriteDeprecatedComponentNames }}
+{{- $config = (include "opentelemetry-collector.rewriteDeprecatedComponentNames" (dict "config" $config "root" .) | fromYaml) }}
+{{- end }}
 {{- tpl (toYaml $config) . }}
 {{- end }}
 
-{{- define "opentelemetry-collector.removePipelinesWithoutExporters" -}}
+{{/* Remove pipelines with no input or output after all presets and extraConfig are applied. */}}
+{{- define "opentelemetry-collector.removeEmptyPipelines" -}}
 {{- $config := deepCopy .config -}}
 {{- if and $config.service $config.service.pipelines }}
   {{- $pipelinesToRemove := list }}
   {{- range $pipelineName, $pipeline := $config.service.pipelines }}
     {{- $exporters := default (list) $pipeline.exporters }}
-    {{- if eq (len $exporters) 0 }}
+    {{- $receivers := default (list) $pipeline.receivers }}
+    {{- if or (eq (len $exporters) 0) (eq (len $receivers) 0) }}
       {{- $pipelinesToRemove = append $pipelinesToRemove $pipelineName }}
     {{- end }}
   {{- end }}
@@ -650,6 +682,7 @@ connectors:
 {{- end }}
 
 {{- define "opentelemetry-collector.hostMetricsConfig" -}}
+{{- $usesSelectiveHostMounts := and .Values.presets.hardenedMode.enabled (not .Values.isWindows) (ne .Values.distribution "ecs") (ne .Values.distribution "standalone") (ne .Values.distribution "macos") -}}
 receivers:
   hostmetrics:
     {{- if and (not .Values.isWindows) (ne .Values.distribution "macos") }}
@@ -667,8 +700,11 @@ receivers:
     scrapers:
         cpu:
           metrics:
+            system.cpu.time:
+              attributes: {{ .Values.presets.hostMetrics.cpuAttributes | toJson }}
             system.cpu.utilization:
               enabled: true
+              attributes: {{ .Values.presets.hostMetrics.cpuAttributes | toJson }}
         {{- if not .Values.isWindows }}
         load:
         {{- end }}
@@ -677,6 +713,7 @@ receivers:
             system.memory.utilization:
               enabled: true
         disk:
+        {{- if not $usesSelectiveHostMounts }}
         filesystem:
           {{- if .Values.isWindows }}
           exclude_mount_points:
@@ -722,6 +759,7 @@ receivers:
               - tracefs
             match_type: strict
           {{- end }}
+        {{- end }}
         network:
         {{- if .Values.isWindows }}
         paging:
@@ -777,8 +815,6 @@ receivers:
         enabled: true
     metrics:
       k8s.pod.status_reason:
-        enabled: true
-      k8s.container.status.reason:
         enabled: true
     {{- end }}
 processors:
@@ -1005,18 +1041,23 @@ extensions:
 receivers:
   filelog:
     {{- if .Values.isWindows }}
-    include: ["C:\\var\\log\\pods\\*\\*\\*.log"]
+    include: ["C:\\var\\log\\pods\\*\\*\\*.log", "C:\\var\\log\\pods\\*\\*\\*.log.*"]
     {{- else }}
-    include: [ /var/log/pods/*/*/*.log ]
+    include: [ /var/log/pods/*/*/*.log, /var/log/pods/*/*/*.log.* ]
     {{- end }}
-    {{- if .Values.presets.logsCollection.includeCollectorLogs }}
-    exclude: []
-    {{- else }}
+    exclude:
     {{- if .Values.isWindows }}
-    exclude: [ "C:\\var\\log\\pods\\{{ .Release.Namespace }}_{{ include "opentelemetry-collector.fullname" . }}*_*\\{{ include "opentelemetry-collector.lowercase_chartname" . }}\\*.log" ]
+      - "C:\\var\\log\\pods\\*\\*\\*.gz"
+      - "C:\\var\\log\\pods\\*\\*\\*.tmp"
+    {{- if not .Values.presets.logsCollection.includeCollectorLogs }}
+      - "C:\\var\\log\\pods\\{{ .Release.Namespace }}_{{ include "opentelemetry-collector.fullname" . }}*_*\\{{ include "opentelemetry-collector.lowercase_chartname" . }}\\*.log*"
+    {{- end }}
     {{- else }}
-    # Exclude collector container's logs. The file format is /var/log/pods/<namespace_name>_<pod_name>_<pod_uid>/<container_name>/<run_id>.log
-    exclude: [ /var/log/pods/{{ .Release.Namespace }}_{{ include "opentelemetry-collector.fullname" . }}*_*/{{ include "opentelemetry-collector.lowercase_chartname" . }}/*.log ]
+      - /var/log/pods/*/*/*.gz
+      - /var/log/pods/*/*/*.tmp
+    {{- if not .Values.presets.logsCollection.includeCollectorLogs }}
+      # Exclude active and rotated collector logs to avoid ingesting our own output.
+      - /var/log/pods/{{ .Release.Namespace }}_{{ include "opentelemetry-collector.fullname" . }}*_*/{{ include "opentelemetry-collector.lowercase_chartname" . }}/*.log*
     {{- end }}
     {{- end }}
     start_at: beginning
@@ -1095,9 +1136,9 @@ receivers:
       # Extract metadata from file path
       - type: regex_parser
         {{- if .Values.isWindows }}
-        regex: '^C:\\var\\log\\pods\\(?P<namespace>[^_]+)_(?P<pod_name>[^_]+)_(?P<uid>[^\/]+)\\(?P<container_name>[^\._]+)\\(?P<restart_count>\d+)\.log$'
+        regex: '^C:\\var\\log\\pods\\(?P<namespace>[^_]+)_(?P<pod_name>[^_]+)_(?P<uid>[^\/]+)\\(?P<container_name>[^\._]+)\\(?P<restart_count>\d+)\.log(\.\d{8}-\d{6})?$'
         {{- else }}
-        regex: '^.*\/(?P<namespace>[^_]+)_(?P<pod_name>[^_]+)_(?P<uid>[a-f0-9\-]+)\/(?P<container_name>[^\._]+)\/(?P<restart_count>\d+)\.log$'
+        regex: '^.*\/(?P<namespace>[^_]+)_(?P<pod_name>[^_]+)_(?P<uid>[a-f0-9\-]+)\/(?P<container_name>[^\._]+)\/(?P<restart_count>\d+)\.log(\.\d{8}-\d{6})?$'
         {{- end }}
         parse_from: attributes["log.file.path"]
       # Rename attributes
@@ -1254,24 +1295,32 @@ receivers:
     multiline:
       line_start_pattern: '^[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}'
     operators:
-      - type: syslog_parser
-        protocol: rfc3164
-        allow_skip_pri_header: true
+      - type: regex_parser
+        regex: '^(?P<timestamp>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+(?P<host>[^\s]+)\s+(?P<app>[A-Za-z0-9._-]+)(?:\[(?P<proc_id>\d+)\])?:\s+(?P<msg>[\s\S]*)$'
+      - type: time_parser
+        parse_from: attributes.timestamp
+        layout_type: gotime
+        layout: 'Jan _2 15:04:05'
         location: Local
       - type: move
-        from: attributes.message
-        to: body
-      - type: move
-        from: attributes.hostname
+        from: attributes.host
         to: resource["host.name"]
       - type: move
-        from: attributes.appname
+        from: attributes.app
         to: resource["app"]
       {{- if .Values.presets.macosSystemLogs.dynamicSubsystemName }}
       - type: copy
         from: resource["app"]
         to: resource["service.name"]
       {{- end }}
+      - type: remove
+        field: attributes.proc_id
+        if: 'attributes.proc_id == ""'
+      - type: remove
+        field: attributes.timestamp
+      - type: move
+        from: attributes.msg
+        to: body
 {{- end }}
 
 {{- define "opentelemetry-collector.filelogMultiConfig" -}}
@@ -1480,7 +1529,6 @@ receivers:
     probabilistic_interval: {{ .Values.presets.ebpfProfiler.probabilisticInterval | quote }}
     probabilistic_threshold: {{ .Values.presets.ebpfProfiler.probabilisticThreshold }}
     verbose_mode: {{ .Values.presets.ebpfProfiler.verboseMode }}
-    off_cpu_threshold: {{ .Values.presets.ebpfProfiler.offCpuThreshold }}
     {{- with .Values.presets.ebpfProfiler.samplesPerSecond }}
     samples_per_second: {{ . }}
     {{- end }}
@@ -1552,6 +1600,58 @@ processors:
 {{- end }}
 {{- end }}
 
+{{- define "opentelemetry-collector.applyKubeletPrometheusMetrics" -}}
+{{- $scrapeAll := .Values.Values.presets.kubeletPrometheusMetrics.scrapeAll | default false }}
+{{- $config := mustMergeOverwrite (include "opentelemetry-collector.kubeletPrometheusMetricsConfig" (dict "Values" .Values.Values "scrapeAll" $scrapeAll) | fromYaml) .config }}
+{{- $_ := set $config.service.pipelines.metrics "receivers" (append $config.service.pipelines.metrics.receivers "prometheus/kubelet_metrics" | uniq)  }}
+{{- if not $scrapeAll }}
+{{- $_ := set $config.service.pipelines.metrics "processors" (append $config.service.pipelines.metrics.processors "filter/kubelet_metrics" | uniq)  }}
+{{- end }}
+{{- $_ := set $config.service.pipelines.metrics "processors" (append $config.service.pipelines.metrics.processors "transform/kubelet_metrics" | uniq)  }}
+{{- $config | toYaml }}
+{{- end }}
+
+{{- define "opentelemetry-collector.kubeletPrometheusMetricsConfig" -}}
+receivers:
+  prometheus/kubelet_metrics:
+    config:
+      scrape_configs:
+      - job_name: kubernetes-kubelet
+        honor_timestamps: true
+        metrics_path: /metrics
+        scheme: https
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        static_configs:
+          - targets: [ {{ include "opentelemetry-collector.envEndpoint" (dict "env" "K8S_NODE_IP" "port" "10250" "context" $) | quote }} ]
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          insecure_skip_verify: true
+processors:
+  transform/kubelet_metrics:
+    error_mode: ignore
+    metric_statements:
+      - context: resource
+        statements:
+          - set(resource.attributes["k8s.node.name"], "${env:K8S_NODE_NAME}") where resource.attributes["service.name"] == "kubernetes-kubelet" and resource.attributes["k8s.node.name"] == nil
+      {{- if .Values.presets.kubeletPrometheusMetrics.semconv }}
+      # Map kubelet Prometheus labels to OpenTelemetry semantic conventions.
+      - context: datapoint
+        statements:
+          {{- range $from, $to := dict "namespace" "k8s.namespace.name" "pod" "k8s.pod.name" "uid" "k8s.pod.uid" "container" "k8s.container.name" "persistentvolumeclaim" "k8s.persistentvolumeclaim.name" "node" "k8s.node.name" }}
+          - set(datapoint.attributes[{{ $to | quote }}], datapoint.attributes[{{ $from | quote }}]) where resource.attributes["service.name"] == "kubernetes-kubelet" and datapoint.attributes[{{ $from | quote }}] != nil
+          - delete_key(datapoint.attributes, {{ $from | quote }}) where resource.attributes["service.name"] == "kubernetes-kubelet"
+          {{- end }}
+      {{- end }}
+{{- $scrapeAll := default false .scrapeAll }}
+{{- if not $scrapeAll }}
+  filter/kubelet_metrics:
+    metrics:
+      metric:
+        - 'resource.attributes["service.name"] == "kubernetes-kubelet" and
+          not IsMatch(metric.name, "^(kubelet_running_pods|kubelet_running_containers|kubelet_running_pod_count|kubelet_running_container_count|kubelet_pleg_relist_duration_seconds|kubelet_pleg_relist_interval_seconds|kubelet_pod_start_duration_seconds|kubelet_pod_worker_duration_seconds|kubelet_cgroup_manager_duration_seconds|kubelet_runtime_operations_total|kubelet_runtime_operations_errors_total|kubelet_evictions|kubelet_certificate_manager_client_ttl_seconds|kubelet_certificate_manager_client_expiration_renew_errors|kubelet_certificate_manager_server_ttl_seconds|kubelet_server_expiration_renew_errors|kubelet_volume_stats_.*|volume_manager_total_volumes|storage_operation_duration_seconds|rest_client_requests_total|kubernetes_build_info|process_cpu_seconds_total|process_resident_memory_bytes|go_goroutines|up)$")'
+{{- end }}
+{{- end }}
+
 {{- define "opentelemetry-collector.applyKubernetesApiServerMetrics" -}}
 {{- $scrapeAll := .Values.Values.presets.kubernetesApiServerMetrics.scrapeAll | default false }}
 {{- $config := mustMergeOverwrite (include "opentelemetry-collector.kubernetesApiServerMetricsConfig" (dict "Values" .Values.Values "scrapeAll" $scrapeAll) | fromYaml) .config }}
@@ -1601,6 +1701,194 @@ processors:
       metric:
         - 'resource.attributes["service.name"] == "kubernetes-apiserver" and metric.name != "kubernetes_build_info"'
 {{- end }}
+{{- end }}
+
+{{/*
+k8sControlPlaneMetrics — scrapes kube-controller-manager, kube-scheduler, kube-proxy, DNS and etcd.
+Receives the chart values (.Values), not the preset subtree.
+Fails unless the agent can actually reach the targets: daemonset mode (node-local targets) and,
+for the components scraped on 127.0.0.1, hostNetwork.
+Called from clusterrole.yaml, which always renders with the preset, so it also runs when configMap.create is false.
+*/}}
+{{- define "opentelemetry-collector.validateK8sControlPlaneMetrics" -}}
+{{- $cp := .presets.k8sControlPlaneMetrics -}}
+{{- if ne .mode "daemonset" -}}
+{{- fail (printf "[ERROR] presets.k8sControlPlaneMetrics requires mode: daemonset (found mode: %s). The control plane targets are node-local, so every node needs its own agent." .mode) -}}
+{{- end -}}
+{{- if not (or $cp.controllerManager.enabled $cp.scheduler.enabled $cp.proxy.enabled $cp.dns.enabled $cp.etcd.enabled) -}}
+{{- fail "[ERROR] presets.k8sControlPlaneMetrics.enabled is true but every component (controllerManager, scheduler, proxy, dns, etcd) is disabled. Enable at least one component or disable the preset." -}}
+{{- end -}}
+{{- if and $cp.dns.nodeLocal.enabled (not $cp.dns.enabled) -}}
+{{- fail "[ERROR] presets.k8sControlPlaneMetrics.dns.nodeLocal.enabled requires presets.k8sControlPlaneMetrics.dns.enabled: true, otherwise NodeLocal DNSCache is silently not scraped." -}}
+{{- end -}}
+{{- if or $cp.controllerManager.enabled $cp.scheduler.enabled $cp.proxy.enabled $cp.etcd.enabled -}}
+{{- if not .hostNetwork -}}
+{{- fail "[ERROR] presets.k8sControlPlaneMetrics scrapes controllerManager, scheduler, proxy and etcd on 127.0.0.1, which needs hostNetwork: true. Set hostNetwork: true or disable those components." -}}
+{{- end -}}
+{{- end -}}
+{{- if and $cp.etcd.enabled $cp.etcd.secret.name -}}
+{{- if not (and $cp.etcd.secret.clientCert $cp.etcd.secret.clientKey) -}}
+{{- fail "[ERROR] presets.k8sControlPlaneMetrics.etcd.secret.name requires presets.k8sControlPlaneMetrics.etcd.secret.clientCert and presets.k8sControlPlaneMetrics.etcd.secret.clientKey (key names inside the existing Secret)." -}}
+{{- end -}}
+{{- if and (not $cp.etcd.skipVerify) (not $cp.etcd.secret.caFile) -}}
+{{- fail "[ERROR] presets.k8sControlPlaneMetrics.etcd.skipVerify is false, which requires presets.k8sControlPlaneMetrics.etcd.secret.caFile." -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{- define "opentelemetry-collector.applyK8sControlPlaneMetrics" -}}
+{{- $values := .Values.Values }}
+{{- $config := mustMergeOverwrite (include "opentelemetry-collector.k8sControlPlaneMetricsConfig" $values | fromYaml) .config }}
+{{- $_ := set $config.service.pipelines.metrics "receivers" (append $config.service.pipelines.metrics.receivers "receiver_creator/control_plane" | uniq) }}
+{{- $_ := set $config.service "extensions" (append $config.service.extensions "k8s_observer/control_plane" | uniq) }}
+{{- $config | toYaml }}
+{{- end }}
+
+{{/*
+One literal receiver_creator sub-receiver per component: a prometheus receiver with an explicit job_name (it becomes
+service.name). Rules are always `type == "pod"` in kube-system: kubeadm static pods declare no containerPorts, so a
+`type == "port"` rule would match nothing.
+*/}}
+{{- define "opentelemetry-collector.k8sControlPlaneMetricsConfig" -}}
+{{- $cp := .presets.k8sControlPlaneMetrics -}}
+{{- $podHost := ternary "[`endpoint`]" "`endpoint`" (eq .networkMode "ipv6") -}}
+extensions:
+  k8s_observer/control_plane:
+    auth_type: serviceAccount
+    node: ${env:K8S_NODE_NAME}
+    observe_pods: true
+    observe_services: false
+receivers:
+  receiver_creator/control_plane:
+    watch_observers: [k8s_observer/control_plane]
+    receivers:
+      {{- if $cp.scheduler.enabled }}
+      # kube-scheduler: kubeadm static pod, https on 127.0.0.1:10259 (needs hostNetwork)
+      prometheus/scheduler:
+        rule: 'type == "pod" && namespace == "kube-system" && ((labels["component"] == "kube-scheduler" && labels["tier"] == "control-plane") || labels["k8s-app"] == "kube-scheduler")'
+        config:
+          config:
+            scrape_configs:
+              - job_name: kubernetes-scheduler
+                metrics_path: /metrics
+                scheme: https
+                scrape_interval: {{ $cp.scrapeInterval | default "30s" | quote }}
+                bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+                tls_config:
+                  insecure_skip_verify: true
+                static_configs:
+                  - targets: ["127.0.0.1:10259"]
+        resource_attributes:
+          k8s.pod.name: '`name`'
+          k8s.pod.uid: '`uid`'
+          k8s.namespace.name: '`namespace`'
+      {{- end }}
+      {{- if $cp.controllerManager.enabled }}
+      # kube-controller-manager: kubeadm static pod, https on 127.0.0.1:10257 (needs hostNetwork)
+      prometheus/controller_manager:
+        rule: 'type == "pod" && namespace == "kube-system" && ((labels["component"] == "kube-controller-manager" && labels["tier"] == "control-plane") || labels["k8s-app"] == "kube-controller-manager")'
+        config:
+          config:
+            scrape_configs:
+              - job_name: kubernetes-controller-manager
+                metrics_path: /metrics
+                scheme: https
+                scrape_interval: {{ $cp.scrapeInterval | default "30s" | quote }}
+                bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+                tls_config:
+                  insecure_skip_verify: true
+                static_configs:
+                  - targets: ["127.0.0.1:10257"]
+        resource_attributes:
+          k8s.pod.name: '`name`'
+          k8s.pod.uid: '`uid`'
+          k8s.namespace.name: '`namespace`'
+      {{- end }}
+      {{- if $cp.proxy.enabled }}
+      # kube-proxy: DaemonSet, plain http on 127.0.0.1:10249 (needs hostNetwork)
+      prometheus/proxy:
+        rule: 'type == "pod" && namespace == "kube-system" && labels["k8s-app"] == "kube-proxy"'
+        config:
+          config:
+            scrape_configs:
+              - job_name: kubernetes-proxy
+                metrics_path: /metrics
+                scheme: http
+                scrape_interval: {{ $cp.scrapeInterval | default "30s" | quote }}
+                static_configs:
+                  - targets: ["127.0.0.1:10249"]
+        resource_attributes:
+          k8s.pod.name: '`name`'
+          k8s.pod.uid: '`uid`'
+          k8s.namespace.name: '`namespace`'
+      {{- end }}
+      {{- if $cp.dns.enabled }}
+      # CoreDNS binds the metrics port on the pod IP (no host port): scraped through `endpoint`.
+      prometheus/coredns:
+        rule: 'type == "pod" && namespace == "kube-system" && labels["k8s-app"] == "kube-dns"'
+        config:
+          config:
+            scrape_configs:
+              - job_name: kubernetes-coredns
+                metrics_path: /metrics
+                scheme: http
+                scrape_interval: {{ $cp.scrapeInterval | default "30s" | quote }}
+                static_configs:
+                  - targets: ["{{ $podHost }}:9153"]
+        resource_attributes:
+          k8s.pod.name: '`name`'
+          k8s.pod.uid: '`uid`'
+          k8s.namespace.name: '`namespace`'
+      {{- if $cp.dns.nodeLocal.enabled }}
+      # NodeLocal DNSCache addon: metrics on the pod IP, port 9253.
+      prometheus/node_local_dns:
+        rule: 'type == "pod" && namespace == "kube-system" && labels["k8s-app"] == "node-local-dns"'
+        config:
+          config:
+            scrape_configs:
+              - job_name: kubernetes-node-local-dns
+                metrics_path: /metrics
+                scheme: http
+                scrape_interval: {{ $cp.scrapeInterval | default "30s" | quote }}
+                static_configs:
+                  - targets: ["{{ $podHost }}:9253"]
+        resource_attributes:
+          k8s.pod.name: '`name`'
+          k8s.pod.uid: '`uid`'
+          k8s.namespace.name: '`namespace`'
+      {{- end }}
+      {{- end }}
+      {{- if $cp.etcd.enabled }}
+      # etcd: plain http on 127.0.0.1:2381 (kubeadm default), or mTLS on 127.0.0.1:2379 with `secret.name`.
+      prometheus/etcd:
+        rule: 'type == "pod" && namespace == "kube-system" && labels["component"] == "etcd" && labels["tier"] == "control-plane"'
+        config:
+          config:
+            scrape_configs:
+              - job_name: kubernetes-etcd
+                metrics_path: /metrics
+                scrape_interval: {{ $cp.scrapeInterval | default "30s" | quote }}
+                {{- if $cp.etcd.secret.name }}
+                scheme: https
+                tls_config:
+                  cert_file: "/etc/otelcol/control-plane-etcd/{{ $cp.etcd.secret.clientCert }}"
+                  key_file: "/etc/otelcol/control-plane-etcd/{{ $cp.etcd.secret.clientKey }}"
+                  insecure_skip_verify: {{ $cp.etcd.skipVerify }}
+                  {{- if $cp.etcd.secret.caFile }}
+                  ca_file: "/etc/otelcol/control-plane-etcd/{{ $cp.etcd.secret.caFile }}"
+                  {{- end }}
+                static_configs:
+                  - targets: ["127.0.0.1:{{ $cp.etcd.port | default 2379 }}"]
+                {{- else }}
+                scheme: http
+                static_configs:
+                  - targets: ["127.0.0.1:{{ $cp.etcd.port | default 2381 }}"]
+                {{- end }}
+        resource_attributes:
+          k8s.pod.name: '`name`'
+          k8s.pod.uid: '`uid`'
+          k8s.namespace.name: '`namespace`'
+      {{- end }}
 {{- end }}
 
 {{- define "opentelemetry-collector.applyMysqlConfig" -}}
@@ -1939,6 +2227,53 @@ processors:
         statements:
           - set(span.attributes["http.method"], span.attributes["http.request.method"]) where span.attributes["http.request.method"] != nil
           - set(span.attributes["http.response.status_code"], span.attributes["http.status_code"]) where span.attributes["http.response.status_code"] == nil and span.attributes["http.status_code"] != nil
+          - set(span.cache["rpc_status"], span.attributes["rpc.response.status_code"]) where span.attributes["rpc.response.status_code"] != nil
+          - set(span.cache["rpc_status"], span.attributes["rpc.status_code"]) where span.attributes["rpc.status_code"] != nil
+          - 'set(span.cache["grpc_codes"], {"OK": 0, "CANCELLED": 1, "UNKNOWN": 2, "INVALID_ARGUMENT": 3, "DEADLINE_EXCEEDED": 4, "NOT_FOUND": 5, "ALREADY_EXISTS": 6, "PERMISSION_DENIED": 7, "RESOURCE_EXHAUSTED": 8, "FAILED_PRECONDITION": 9, "ABORTED": 10, "OUT_OF_RANGE": 11, "UNIMPLEMENTED": 12, "INTERNAL": 13, "UNAVAILABLE": 14, "DATA_LOSS": 15, "UNAUTHENTICATED": 16}) where span.cache["rpc_status"] != nil'
+          - set(span.attributes["rpc.grpc.status_code"], span.cache["grpc_codes"][span.cache["rpc_status"]]) where span.attributes["rpc.grpc.status_code"] == nil and span.cache["rpc_status"] != nil and (span.attributes["rpc.system"] == "grpc" or span.attributes["rpc.system.name"] == "grpc") and span.cache["grpc_codes"][span.cache["rpc_status"]] != nil
+{{- end }}
+
+{{- define "opentelemetry-collector.applyDbSemConvConfig" -}}
+{{- $config := .config }}
+{{- if or .Values.Values.presets.dbSemConv.dbNamespace.enabled .Values.Values.presets.dbSemConv.dbCollection.enabled .Values.Values.presets.dbSemConv.dbOperation.enabled }}
+{{- $config = mustMergeOverwrite (include "opentelemetry-collector.dbSemConvConfig" .Values | fromYaml) $config }}
+{{- if and ($config.service.pipelines.traces) (not (has "transform/db_semconv" $config.service.pipelines.traces.processors)) }}
+{{- $_ := set $config.service.pipelines.traces "processors" (append $config.service.pipelines.traces.processors "transform/db_semconv" | uniq) }}
+{{- end }}
+{{- end }}
+{{- $config | toYaml }}
+{{- end }}
+
+{{- define "opentelemetry-collector.dbSemConvConfig" -}}
+processors:
+  transform/db_semconv:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+{{- if .Values.presets.dbSemConv.dbNamespace.enabled }}
+          - set(attributes["db.namespace"], String(attributes["db.redis.database_index"])) where attributes["db.namespace"] == nil and attributes["db.redis.database_index"] != nil
+          - set(attributes["db.namespace"], Concat([attributes["db.mssql.instance_name"], attributes["db.name"]], "|")) where attributes["db.namespace"] == nil and IsString(attributes["db.mssql.instance_name"]) and attributes["db.mssql.instance_name"] != "" and ConvertCase(attributes["db.mssql.instance_name"], "upper") != "MSSQLSERVER" and IsString(attributes["db.name"]) and attributes["db.name"] != ""
+          - set(attributes["db.namespace"], attributes["db.mssql.instance_name"]) where attributes["db.namespace"] == nil and IsString(attributes["db.mssql.instance_name"]) and attributes["db.mssql.instance_name"] != "" and ConvertCase(attributes["db.mssql.instance_name"], "upper") != "MSSQLSERVER"
+          - set(attributes["db.namespace"], attributes["db.elasticsearch.cluster.name"]) where attributes["db.namespace"] == nil and IsString(attributes["db.elasticsearch.cluster.name"]) and attributes["db.elasticsearch.cluster.name"] != ""
+          - set(attributes["db.namespace"], attributes["db.name"]) where attributes["db.namespace"] == nil
+          - set(attributes["db.namespace"], attributes["server.address"]) where attributes["db.namespace"] == nil and (attributes["db.system"] != nil or attributes["db.system.name"] != nil)
+          - set(attributes["db.namespace"], attributes["network.peer.name"]) where attributes["db.namespace"] == nil and (attributes["db.system"] != nil or attributes["db.system.name"] != nil)
+          - set(attributes["db.namespace"], attributes["net.peer.name"]) where attributes["db.namespace"] == nil and (attributes["db.system"] != nil or attributes["db.system.name"] != nil)
+          - set(attributes["db.namespace"], attributes["db.system.name"]) where attributes["db.namespace"] == nil and attributes["db.system.name"] != nil
+          - set(attributes["db.namespace"], attributes["db.system"]) where attributes["db.namespace"] == nil and attributes["db.system"] != nil
+{{- end }}
+{{- if .Values.presets.dbSemConv.dbCollection.enabled }}
+          - set(attributes["db.collection.name"], attributes["db.sql.table"]) where attributes["db.collection.name"] == nil
+          - set(attributes["db.collection.name"], attributes["db.cassandra.table"]) where attributes["db.collection.name"] == nil
+          - set(attributes["db.collection.name"], attributes["db.mongodb.collection"]) where attributes["db.collection.name"] == nil
+          - set(attributes["db.collection.name"], attributes["db.elasticsearch.path_parts.index"]) where attributes["db.collection.name"] == nil
+          - set(attributes["db.collection.name"], attributes["db.cosmosdb.container"]) where attributes["db.collection.name"] == nil
+          - set(attributes["db.collection.name"], attributes["aws.dynamodb.table_names"][0]) where attributes["db.collection.name"] == nil and IsList(attributes["aws.dynamodb.table_names"]) and Len(attributes["aws.dynamodb.table_names"]) == 1
+{{- end }}
+{{- if .Values.presets.dbSemConv.dbOperation.enabled }}
+          - set(attributes["db.operation.name"], attributes["db.operation"]) where attributes["db.operation.name"] == nil
+{{- end }}
 {{- end }}
 
 {{- define "opentelemetry-collector.applyFleetManagementConfig" -}}
@@ -1964,12 +2299,15 @@ processors:
 {{- define "opentelemetry-collector.fleetManagementConfig" -}}
 extensions:
     opamp:
+      reports_raw_config: true
       server:
         http:
           endpoint: "https://ingress.{{.Values.global.domain}}/opamp/v1"
           polling_interval: 2m
           headers:
             Authorization: "Bearer ${env:CORALOGIX_PRIVATE_KEY}"
+      capabilities:
+        accepts_restart_command: {{ .Values.presets.fleetManagement.acceptsRestartCommand }}
       agent_description:
         include_resource_attributes: true
         non_identifying_attributes:
@@ -1980,12 +2318,15 @@ extensions:
   {{- if eq $endpoint.enabled true }}
     {{- $exporterSuffix := include "opentelemetry-collector.getExporterSuffix" $endpoint }}
     opamp/{{ $exporterSuffix }}:
+      reports_raw_config: true
       server:
         http:
           endpoint: "https://ingress.{{ $endpoint.domain }}/opamp/v1"
           polling_interval: 2m
           headers:
             Authorization: "Bearer {{ $endpoint.privateKey }}"
+      capabilities:
+        accepts_restart_command: {{ $.Values.presets.fleetManagement.acceptsRestartCommand }}
       agent_description:
         include_resource_attributes: true
         non_identifying_attributes:
@@ -2032,6 +2373,10 @@ cx.cluster.name: "{{.Values.presets.fleetManagement.clusterName}}"
 {{- end }}
 {{- if .Values.presets.fleetManagement.integrationID }}
 cx.integrationID: "{{ .Values.presets.fleetManagement.integrationID }}"
+{{- end }}
+{{- $provider := include "opentelemetry-collector.inferProvider" (dict "distribution" .Values.distribution "topLevelProvider" .Values.provider "explicitProvider" .Values.presets.resourceDetection.provider) }}
+{{- if $provider }}
+cx.provider.name: {{ $provider | quote }}
 {{- end }}
 {{- if .Values.presets.fleetManagement.customAttributes }}
 {{- range $key, $value := .Values.presets.fleetManagement.customAttributes }}
@@ -2095,7 +2440,45 @@ cx.integrationID: "{{ .Values.presets.fleetManagement.integrationID }}"
 {{- if .Values.presets.spanMetrics.serviceVersion.enabled }}
 - name: service.version
 {{- end }}
+{{- if .Values.presets.spanMetrics.messagingDimensions.enabled }}
+{{- include "opentelemetry-collector.spanMetrics.messagingDimensions" . }}
+{{- end }}
+{{- if .Values.presets.spanMetrics.tenant.enabled }}
+- name: cx.tenant.name
+{{- end }}
 {{- end}}
+
+{{- define "opentelemetry-collector.spanMetrics.messagingDimensions" }}
+- name: messaging.system
+- name: messaging.destination.name
+- name: messaging.operation.type
+- name: messaging.consumer.group.name
+{{- end }}
+
+{{/*
+Resource statements for spans feeding span metrics:
+- service.namespace falls back to k8s.namespace.name when unset.
+- cx.cluster.name is set from the first available cluster attribute (k8s, then ECS), falling back to the configured cluster name.
+*/}}
+{{- define "opentelemetry-collector.spanMetrics.resourceStatements" -}}
+- set(resource.attributes["service.namespace"], resource.attributes["k8s.namespace.name"]) where resource.attributes["service.namespace"] == nil and resource.attributes["k8s.namespace.name"] != nil
+- set(resource.attributes["cx.cluster.name"], resource.attributes["k8s.cluster.name"]) where resource.attributes["cx.cluster.name"] == nil and resource.attributes["k8s.cluster.name"] != nil
+- set(resource.attributes["cx.cluster.name"], resource.attributes["aws.ecs.cluster.name"]) where resource.attributes["cx.cluster.name"] == nil and resource.attributes["aws.ecs.cluster.name"] != nil
+- set(resource.attributes["cx.cluster.name"], resource.attributes["aws.ecs.cluster.arn"]) where resource.attributes["cx.cluster.name"] == nil and resource.attributes["aws.ecs.cluster.arn"] != nil
+{{- $clusterName := tpl (.Values.presets.metadata.clusterName | default .Values.global.clusterName | default "") . }}
+{{- if $clusterName }}
+- set(resource.attributes["cx.cluster.name"], {{ $clusterName | quote }}) where resource.attributes["cx.cluster.name"] == nil
+{{- end }}
+{{- end }}
+
+{{/* Resource attributes kept on spans feeding compact span metrics; each becomes a metric label. */}}
+{{- define "opentelemetry-collector.spanMetrics.compactResourceKeys" -}}
+{{- $keys := list "service.name" "service.namespace" "cx.cluster.name" "k8s.cluster.name" "host.name" "deployment.environment.name" "deployment.environment.type" -}}
+{{- if .tenant -}}
+{{- $keys = append $keys "cx.tenant.name" -}}
+{{- end -}}
+{{- $keys | toJson -}}
+{{- end }}
 
 {{- define "opentelemetry-collector.spanMetricsConfig" -}}
 connectors:
@@ -2143,7 +2526,7 @@ connectors:
     histogram:
       unit: ms
       explicit:
-        buckets: {{ .Values.presets.spanMetrics.histogramBuckets | toYaml | nindent 12 }}
+        buckets: {{ (.Values.presets.spanMetrics.dbMetrics.histogramBuckets | default .Values.presets.spanMetrics.histogramBuckets) | toYaml | nindent 12 }}
     dimensions:
       - name: db.namespace
       - name: db.operation.name
@@ -2154,6 +2537,9 @@ connectors:
       {{- end }}
       {{- if .Values.presets.spanMetrics.dbMetrics.extraDimensions }}
       {{- .Values.presets.spanMetrics.dbMetrics.extraDimensions | toYaml | nindent 6 }}
+      {{- end }}
+      {{- if .Values.presets.spanMetrics.tenant.enabled }}
+      - name: cx.tenant.name
       {{- end }}
 {{- if .Values.presets.spanMetrics.metricsExpiration }}
     metrics_expiration: "{{ .Values.presets.spanMetrics.metricsExpiration }}"
@@ -2175,6 +2561,10 @@ connectors:
   spanmetrics/compact:
     aggregation_cardinality_limit: {{ .Values.presets.spanMetrics.aggregationCardinalityLimit }}
     add_resource_attributes: true
+{{- if .Values.presets.spanMetrics.tenant.enabled }}
+    dimensions:
+      - name: cx.tenant.name
+{{- end }}
     exclude_dimensions:
     - collector.instance.id
     - span.name
@@ -2207,15 +2597,18 @@ connectors:
     dimensions:
       - name: db.namespace
       - name: db.system
+      {{- if .Values.presets.spanMetrics.tenant.enabled }}
+      - name: cx.tenant.name
+      {{- end }}
     exclude_dimensions:
     - collector.instance.id
     - span.name
     - span.kind
-{{- if .Values.presets.spanMetrics.histogramBuckets }}
+{{- if (.Values.presets.spanMetrics.dbMetrics.histogramBuckets | default .Values.presets.spanMetrics.histogramBuckets) }}
     histogram:
       unit: ms
       explicit:
-        buckets: {{ .Values.presets.spanMetrics.histogramBuckets | toYaml | nindent 12 }}
+        buckets: {{ (.Values.presets.spanMetrics.dbMetrics.histogramBuckets | default .Values.presets.spanMetrics.histogramBuckets) | toYaml | nindent 12 }}
 {{- end }}
 {{- if .Values.presets.spanMetrics.metricsExpiration }}
     metrics_expiration: "{{ .Values.presets.spanMetrics.metricsExpiration }}"
@@ -2263,13 +2656,22 @@ processors:
       - context: datapoint
         statements:
         {{- include "opentelemetry-collector.spanMetricsStatusCodeStatements" . | nindent 8 }}
-    {{- if .Values.presets.spanMetrics.transformStatements }}
     trace_statements:
+      - context: resource
+        statements:
+        {{- include "opentelemetry-collector.spanMetrics.resourceStatements" . | nindent 8 }}
+    {{- if or .Values.presets.spanMetrics.transformStatements .Values.presets.spanMetrics.tenant.enabled }}
       - context: span
         statements:
         {{- range $index, $pattern := .Values.presets.spanMetrics.transformStatements }}
         - {{ $pattern }}
         {{- end}}
+        {{- if .Values.presets.spanMetrics.tenant.enabled }}
+        {{- range .Values.presets.spanMetrics.tenant.sourceAttributes }}
+        - set(span.attributes["cx.tenant.name"], span.attributes["{{ . }}"]) where span.attributes["cx.tenant.name"] == nil and span.attributes["{{ . }}"] != nil and span.attributes["{{ . }}"] != ""
+        - set(span.attributes["cx.tenant.name"], resource.attributes["{{ . }}"]) where span.attributes["cx.tenant.name"] == nil and resource.attributes["{{ . }}"] != nil and resource.attributes["{{ . }}"] != ""
+        {{- end }}
+        {{- end }}
     {{- end }}
 {{- end }}
 {{- if .Values.presets.spanMetrics.dbMetrics.enabled }}
@@ -2288,18 +2690,18 @@ processors:
     trace_statements:
       - context: resource
         statements:
-          - keep_keys(resource.attributes, ["service.name", "k8s.cluster.name", "host.name", "deployment.environment.name"])
+          - keep_keys(resource.attributes, {{ include "opentelemetry-collector.spanMetrics.compactResourceKeys" (dict "tenant" .Values.presets.spanMetrics.tenant.enabled) }})
 {{- end }}
 {{- if .Values.presets.spanMetrics.dbMetrics.compactMetrics.enabled }}
   transform/db_compact:
     trace_statements:
       - context: resource
         statements:
-          - keep_keys(resource.attributes, ["service.name", "k8s.cluster.name", "host.name", "deployment.environment.name"])
+          - keep_keys(resource.attributes, {{ include "opentelemetry-collector.spanMetrics.compactResourceKeys" (dict "tenant" .Values.presets.spanMetrics.tenant.enabled) }})
       - context: span
         statements:
           - set(attributes["db.system"], attributes["db.system.name"]) where attributes["db.system.name"] != nil and attributes["db.system"] == nil
-          - keep_keys(span.attributes, ["db.namespace", "db.system"])
+          - keep_keys(span.attributes, ["db.namespace", "db.system"{{ if .Values.presets.spanMetrics.tenant.enabled }}, "cx.tenant.name"{{ end }}])
 {{- end }}
 {{- if and (.Values.presets.spanMetrics.compactMetrics.enabled) (.Values.presets.spanMetrics.compactMetrics.dropHistogram) }}
   transform/compact_histogram:
@@ -2421,6 +2823,14 @@ service:
 {{- if and $multiServiceVersion $multiServiceVersion.enabled }}
 {{- $generatedNames = append $generatedNames "service.version" -}}
 {{- end }}
+{{- $multiMessaging := .Values.presets.spanMetricsMulti.messagingDimensions -}}
+{{- $messagingEnabled := .Values.presets.spanMetrics.messagingDimensions.enabled -}}
+{{- if and $multiMessaging (hasKey $multiMessaging "enabled") -}}
+{{- $messagingEnabled = $multiMessaging.enabled -}}
+{{- end -}}
+{{- if $messagingEnabled }}
+{{- $generatedNames = concat $generatedNames (list "messaging.system" "messaging.destination.name" "messaging.operation.type" "messaging.consumer.group.name") -}}
+{{- end }}
 {{- range ($generatedNames | uniq) }}
 {{- if not (has . $extraNames) }}
 - name: {{ . }}
@@ -2430,7 +2840,6 @@ service:
 
 {{- define "opentelemetry-collector.applySpanMetricsMultiConfig" -}}
 {{- $sm := mergeOverwrite (dict "dbMetrics" (dict "enabled" false "compactMetrics" (dict "enabled" false)) "compactMetrics" (dict "enabled" false)) .Values.Values.presets.spanMetricsMulti }}
-{{- $hasTransformStatements := and $sm.transformStatements (gt (len $sm.transformStatements) 0) }}
 {{- $hasSpanNameReplacePattern := and $sm.spanNameReplacePattern (gt (len $sm.spanNameReplacePattern) 0) }}
 {{- $config := mustMergeOverwrite (include "opentelemetry-collector.spanMetricsMultiConfig" .Values | fromYaml) .config }}
 {{- $tracesPipeline := deepCopy $config.service.pipelines.traces }}
@@ -2457,10 +2866,8 @@ service:
 {{- $tracesExporters = append $tracesExporters "forward/db_compact" | uniq }}
 {{- end }}
 {{- $_ := set $config.service.pipelines.traces "exporters" $tracesExporters }}
-{{- if $hasTransformStatements }}
 {{- if not (has "transform/spanmetricsmulti" $config.service.pipelines.traces.processors) }}
 {{- $_ := set $config.service.pipelines.traces "processors" (append $config.service.pipelines.traces.processors "transform/spanmetricsmulti" | uniq) }}
-{{- end }}
 {{- end }}
 {{- if $hasSpanNameReplacePattern }}
 {{- $_ := set $config.service.pipelines.traces "processors" (prepend $config.service.pipelines.traces.processors "transform/span_name" | uniq) }}
@@ -2576,8 +2983,11 @@ processors:
       - context: datapoint
         statements:
         {{- include "opentelemetry-collector.spanMetricsStatusCodeStatements" . | nindent 8 }}
-    {{- if and .Values.presets.spanMetricsMulti.transformStatements (gt (len .Values.presets.spanMetricsMulti.transformStatements) 0) }}
     trace_statements:
+      - context: resource
+        statements:
+        {{- include "opentelemetry-collector.spanMetrics.resourceStatements" . | nindent 8 }}
+    {{- if and .Values.presets.spanMetricsMulti.transformStatements (gt (len .Values.presets.spanMetricsMulti.transformStatements) 0) }}
       - context: span
         statements:
         {{- range $index, $pattern := .Values.presets.spanMetricsMulti.transformStatements }}
@@ -2979,6 +3389,7 @@ service:
 {{- /* Determine if cloud tags should be collected for infra explorer */ -}}
 {{- $useEc2 := and (eq $provider "aws") (ne $distribution "eks/fargate") }}
 {{- $useAzure := eq $provider "azure" }}
+{{- $useGcp := eq $provider "gcp" }}
 exporters:
   coralogix/resource_catalog:
     timeout: "30s"
@@ -3022,6 +3433,9 @@ processors:
 {{- if $useAzure }}
       - azure
 {{- end }}
+{{- if $useGcp }}
+      - gcp
+{{- end }}
     timeout: 2s
     override: false
     system:
@@ -3054,6 +3468,13 @@ processors:
 {{- if $useAzure }}
     azure:
       tags:
+        - ".*"
+{{- end }}
+{{- if $useGcp }}
+    gcp:
+      # host.type on GKE is fetched from the Compute API (requires compute.instances.get).
+      # Without permission the attribute is skipped; labels use the same permission.
+      labels:
         - ".*"
 {{- end }}
   transform/entity-event:
@@ -3430,7 +3851,6 @@ processors:
       - from: resource_attribute
         name: k8s.job.name
     extract:
-      deployment_name_from_replicaset: true
       metadata:
         - "k8s.namespace.name"
         - "k8s.deployment.name"
@@ -3554,6 +3974,85 @@ processors:
 {{- end }}
 {{- $config | toYaml }}
 {{- end }}
+
+{{/*
+Rewrite deprecated component names in the generated config, both the
+component section keys (including named variants like `<old>/...`) and the
+references in every service pipeline, plus the `detectors:` lists inside any
+`resourcedetection` processor. The rename table lives in
+opentelemetry-collector.deprecatedComponentRenames.
+*/}}
+{{- define "opentelemetry-collector.rewriteDeprecatedComponentNames" -}}
+{{- $config := .config }}
+{{- $root := .root }}
+{{- $renames := include "opentelemetry-collector.deprecatedComponentRenames" . | fromYaml }}
+{{- range $kind, $table := (dig "components" dict $renames) }}
+  {{- $section := index $config $kind }}
+  {{- range $old, $new := $table }}
+    {{- if $section }}
+      {{- range $key, $val := $section }}
+        {{- if or (eq $key $old) (hasPrefix (printf "%s/" $old) $key) }}
+          {{- $newKey := $new }}
+          {{- if hasPrefix (printf "%s/" $old) $key }}
+            {{- $newKey = printf "%s/%s" $new (trimPrefix (printf "%s/" $old) $key) }}
+          {{- end }}
+          {{- $existing := index $section $newKey | default dict }}
+          {{- $_ := set $section $newKey (mustMergeOverwrite ($val | default dict) $existing) }}
+          {{- $_ := unset $section $key }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+    {{- range $signal, $pipeline := $config.service.pipelines }}
+      {{- $refs := index $pipeline $kind }}
+      {{- if and $pipeline $refs }}
+        {{- $newRefs := list }}
+        {{- range $refs }}
+          {{- $ref := . }}
+          {{- if and $root (contains "{{" $ref) }}
+          {{- $ref = tpl $ref $root }}
+          {{- end }}
+          {{- if eq $ref $old }}
+            {{- $newRefs = append $newRefs $new }}
+          {{- else if hasPrefix (printf "%s/" $old) $ref }}
+            {{- $newRefs = append $newRefs (printf "%s/%s" $new (trimPrefix (printf "%s/" $old) $ref)) }}
+          {{- else }}
+            {{- $newRefs = append $newRefs $ref }}
+          {{- end }}
+        {{- end }}
+        {{- $_ := set $pipeline $kind ($newRefs | uniq) }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- $detectorRenames := dig "detectors" dict $renames }}
+{{- if $detectorRenames }}
+  {{- range $key, $proc := (index $config "processors") }}
+    {{- if and $proc (or (eq $key "resourcedetection") (hasPrefix "resourcedetection/" $key)) (index $proc "detectors") }}
+      {{- $newDetectors := list }}
+      {{- range (index $proc "detectors") }}
+        {{- $name := . }}
+        {{- range $old, $new := $detectorRenames }}
+          {{- if eq $name $old }}
+            {{- $name = $new }}
+          {{- end }}
+        {{- end }}
+        {{- $newDetectors = append $newDetectors $name }}
+      {{- end }}
+      {{- $_ := set $proc "detectors" ($newDetectors | uniq) }}
+      {{- /* Fork: the chart also emits per-detector config blocks (e.g. k8snode.node_from_env_var) inside resourcedetection processors — rename those keys too, else the rewritten detectors list would point at k8s_api while its config stays under the deprecated k8snode key. */}}
+      {{- range $oldDetector, $newDetector := $detectorRenames }}
+        {{- if hasKey $proc $oldDetector }}
+          {{- $detectorCfg := index $proc $oldDetector }}
+          {{- $merged := mustMergeOverwrite ($detectorCfg | default dict) (index $proc $newDetector | default dict) }}
+          {{- $_ := unset $proc $oldDetector }}
+          {{- $_ := set $proc $newDetector $merged }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- $config | toYaml }}
+{{- end -}}
 
 {{- define "opentelemetry-collector.resourceDetectionConfig" -}}
 {{- $distribution := .Values.distribution | default "" }}
@@ -4659,6 +5158,7 @@ receivers:
 {{- $dbMetrics := $p.dbMetrics | default dict -}}
 {{- $compactMetrics := $p.compactMetrics | default dict -}}
 {{- $dbCompactMetrics := $dbMetrics.compactMetrics | default dict -}}
+{{- $dbHistogramBuckets := $dbMetrics.histogramBuckets | default $histogramBuckets -}}
 {{- if $dbMetrics.enabled }}
   spanmetrics/db:
     namespace: "db"
@@ -4669,7 +5169,7 @@ receivers:
     histogram:
       unit: ms
       explicit:
-        buckets: {{ $histogramBuckets | toYaml | nindent 12 }}
+        buckets: {{ $dbHistogramBuckets | toYaml | nindent 12 }}
     dimensions:
       - name: db.namespace
       - name: db.operation.name
@@ -4738,11 +5238,11 @@ receivers:
     - collector.instance.id
     - span.name
     - span.kind
-{{- if $histogramBuckets }}
+{{- if $dbHistogramBuckets }}
     histogram:
       unit: ms
       explicit:
-        buckets: {{ $histogramBuckets | toYaml | nindent 12 }}
+        buckets: {{ $dbHistogramBuckets | toYaml | nindent 12 }}
 {{- end }}
 {{- if $p.metricsExpiration }}
     metrics_expiration: "{{ $p.metricsExpiration }}"
@@ -4803,14 +5303,14 @@ receivers:
     trace_statements:
       - context: resource
         statements:
-          - keep_keys(resource.attributes, ["service.name", "k8s.cluster.name", "host.name", "deployment.environment.name"])
+          - keep_keys(resource.attributes, {{ include "opentelemetry-collector.spanMetrics.compactResourceKeys" (dict "tenant" false) }})
 {{- end }}
 {{- if $dbCompactMetrics.enabled }}
   transform/db_compact:
     trace_statements:
       - context: resource
         statements:
-          - keep_keys(resource.attributes, ["service.name", "k8s.cluster.name", "host.name", "deployment.environment.name"])
+          - keep_keys(resource.attributes, {{ include "opentelemetry-collector.spanMetrics.compactResourceKeys" (dict "tenant" false) }})
       - context: span
         statements:
           - set(attributes["db.system"], attributes["db.system.name"]) where attributes["db.system.name"] != nil and attributes["db.system"] == nil

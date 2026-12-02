@@ -6,16 +6,16 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.136.6
+    helm.sh/chart: opentelemetry-collector-0.143.10
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
-    app.kubernetes.io/version: "0.156.0"
+    app.kubernetes.io/version: "0.165.0"
     app.kubernetes.io/managed-by: Helm
 data:
   relay: |
     exporters:
       debug: {}
-      otlp:
+      otlp_grpc:
         endpoint: ${env:K8S_NODE_IP}:4317
         tls:
           insecure: true
@@ -26,7 +26,10 @@ data:
         agent_description:
           include_resource_attributes: true
           non_identifying_attributes:
-            helm.chart.opentelemetry-collector.version: 0.136.6
+            helm.chart.opentelemetry-collector.version: 0.143.10
+        capabilities:
+          accepts_restart_command: false
+        reports_raw_config: true
         server:
           http:
             endpoint: https://ingress./opamp/v1
@@ -40,7 +43,6 @@ data:
         spike_limit_percentage: 25
     receivers:
       profiling:
-        off_cpu_threshold: 0
         probabilistic_interval: 1m
         probabilistic_threshold: 100
         reporter_interval: 5s
@@ -52,7 +54,7 @@ data:
       pipelines:
         profiles:
           exporters:
-          - otlp
+          - otlp_grpc
           processors:
           - memory_limiter
           receivers:

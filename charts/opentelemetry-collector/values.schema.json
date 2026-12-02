@@ -1,6 +1,29 @@
 {
   "$schema": "http://json-schema.org/schema#",
   "$defs": {
+    "dbMonitoringDuration": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
+    },
+    "dbMonitoringReceiver": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "collectionInterval": { "$ref": "#/$defs/dbMonitoringDuration" },
+        "initialDelay": { "$ref": "#/$defs/dbMonitoringDuration" },
+        "timeout": { "$ref": "#/$defs/dbMonitoringDuration" }
+      }
+    },
+    "dbMonitoringToggle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "enabled": { "type": "boolean" } }
+    },
+    "dbMonitoringFilePaths": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
     "intOrString": {
       "anyOf": [
         {
@@ -46,6 +69,10 @@
     "namespaceOverride": {
       "type": "string",
       "description": "Name of the namespace to deploy the resources into."
+    },
+    "rewriteDeprecatedComponentNames": {
+      "type": "boolean",
+      "description": "When true, deprecated component names (processors, receivers, exporters and resourcedetection detectors) are rewritten in the generated config."
     },
     "mode": {
       "type": "string",
@@ -388,6 +415,311 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "dbMonitoring": {
+          "description": "Collect PostgreSQL and MySQL metrics and optional query and catalog events.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "mysql": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "host", "username", "auth", "instanceId"],
+                "properties": {
+                  "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+                  "host": { "type": "string", "minLength": 1 },
+                  "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                  "username": { "type": "string", "minLength": 1 },
+                  "auth": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "maxProperties": 1,
+                    "properties": {
+                      "password": { "type": "string" },
+                      "aws_iam": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["region"],
+                        "properties": { "region": { "type": "string", "pattern": "^[a-z0-9-]+$" } }
+                      }
+                    }
+                  },
+                  "sqlAuth": {
+                    "description": "Password credentials for SQL health, table, and catalog receivers when different from the native receiver login.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["username", "password"],
+                    "properties": {
+                      "username": { "type": "string", "minLength": 1 },
+                      "password": { "type": "string" }
+                    }
+                  },
+                  "instanceId": { "type": "string", "minLength": 1 },
+                  "collectionInterval": { "$ref": "#/$defs/dbMonitoringDuration" },
+                  "excludeUsers": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": { "type": "string", "minLength": 1 }
+                  },
+                  "receivers": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "performance": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "health": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "tables": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "querySamples": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "topQueries": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "details": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "schema": { "$ref": "#/$defs/dbMonitoringReceiver" }
+                    }
+                  },
+                  "resourceAttributes": {
+                    "type": "object",
+                    "additionalProperties": { "type": ["string", "number", "boolean"] }
+                  },
+                  "metrics": { "$ref": "#/$defs/dbMonitoringToggle" },
+                  "querySamples": { "$ref": "#/$defs/dbMonitoringToggle" },
+                  "catalog": { "$ref": "#/$defs/dbMonitoringToggle" },
+                  "topQueries": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": { "type": "boolean" },
+                      "planEvents": { "type": "boolean" },
+                      "planCacheTTL": { "$ref": "#/$defs/dbMonitoringDuration" }
+                    }
+                  },
+                  "serverLogs": {
+                    "description": "Collect local MySQL JSON error and FILE slow logs.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "errorPaths": { "$ref": "#/$defs/dbMonitoringFilePaths" },
+                      "slowPaths": { "$ref": "#/$defs/dbMonitoringFilePaths" },
+                      "pollInterval": { "$ref": "#/$defs/dbMonitoringDuration" },
+                      "startAt": { "enum": ["beginning", "end"] }
+                    }
+                  },
+                  "tls": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "insecure": { "type": "boolean" },
+                      "insecure_skip_verify": { "type": "boolean" },
+                      "ca_file": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                }
+              }
+            },
+            "postgresql": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "host",
+                  "username",
+                  "auth",
+                  "instanceId"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]*$"
+                  },
+                  "host": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "username": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "auth": {
+                    "description": "Choose one authentication method for the PostgreSQL target.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "maxProperties": 1,
+                    "properties": {
+                      "password": {
+                        "type": "string"
+                      },
+                      "aws_iam": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["region"],
+                        "properties": {
+                          "region": { "type": "string", "pattern": "^[a-z0-9-]+$" }
+                        }
+                      }
+                    }
+                  },
+                  "instanceId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "connectDatabase": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "databases": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "collectionInterval": {
+                    "$ref": "#/$defs/dbMonitoringDuration"
+                  },
+                  "excludeUsers": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": { "type": "string", "minLength": 1 }
+                  },
+                  "excludeDatabases": {
+                    "description": "Exclude logical databases from native PostgreSQL receivers and per-database table and schema receivers. Defaults to rdsadmin for RDS and Aurora targets.",
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": { "type": "string", "minLength": 1 }
+                  },
+                  "rdsLogs": {
+                    "description": "Read PostgreSQL auto_explain plans from a CloudWatch log group.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": { "type": "boolean" },
+                      "region": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+                      "logGroup": {
+                        "description": "Defaults to /aws/rds/instance/<target name>/postgresql.",
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "logStreams": {
+                        "type": "array",
+                        "uniqueItems": true,
+                        "items": { "type": "string", "minLength": 1 }
+                      },
+                      "pollInterval": { "$ref": "#/$defs/dbMonitoringDuration" },
+                      "initialLookback": { "$ref": "#/$defs/dbMonitoringDuration" }
+                    }
+                  },
+                  "receivers": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "performance": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "health": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "tables": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "querySamples": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "activitySnapshots": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "topQueries": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "details": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "schema": { "$ref": "#/$defs/dbMonitoringReceiver" }
+                    }
+                  },
+                  "resourceAttributes": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    }
+                  },
+                  "metrics": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "querySamples": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "activitySnapshots": {
+                    "description": "Collect PostgreSQL session snapshots from pg_stat_activity.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": { "type": "boolean" }
+                    }
+                  },
+                  "topQueries": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "planCacheTTL": {
+                        "$ref": "#/$defs/dbMonitoringDuration"
+                      }
+                    }
+                  },
+                  "catalog": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "tls": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "insecure": {
+                        "type": "boolean"
+                      },
+                      "insecure_skip_verify": {
+                        "type": "boolean"
+                      },
+                      "ca_file": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "cert_file": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "key_file": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "logsCollection": {
           "type": "object",
           "additionalProperties": false,
@@ -639,6 +971,16 @@
             }
           }
         },
+        "hardenedMode": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "Reduces Linux host filesystem access for the hostMetrics preset and disables the filesystem scraper by default when selective host mounts are used.",
+              "type": "boolean"
+            }
+          }
+        },
         "mysql": {
           "type": "object",
           "additionalProperties": false,
@@ -710,6 +1052,19 @@
             "enabled": {
               "description": "Specifies whether the collector should collect host metrics.",
               "type": "boolean"
+            },
+            "cpuAttributes": {
+              "description": "Specifies the attributes emitted on system.cpu.time and system.cpu.utilization. Use [state] to aggregate metrics across logical CPUs without the cpu attribute.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "cpu",
+                  "state"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
             },
             "process": {
               "type": "object",
@@ -872,6 +1227,10 @@
             "deploymentEnvironmentName": {
               "description": "Value to set for deployment.environment.name resource attribute.",
               "type": "string"
+            },
+            "deploymentEnvironmentType": {
+              "description": "Value to set for deployment.environment.type resource attribute.",
+              "type": "string"
             }
           }
         },
@@ -964,6 +1323,132 @@
             }
           }
         },
+        "kubeletPrometheusMetrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "Specifies whether the collector should scrape the kubelet /metrics endpoint on the local node.",
+              "type": "boolean"
+            },
+            "scrapeAll": {
+              "description": "When false (default), collects a curated set of kubelet health metrics. When true, collect all kubelet metrics.",
+              "type": "boolean"
+            },
+            "semconv": {
+              "description": "When true (default), maps kubelet labels to OpenTelemetry semantic conventions. k8s.node.name is always set on the resource.",
+              "type": "boolean"
+            }
+          }
+        },
+        "k8sControlPlaneMetrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Scrapes the Kubernetes control plane (controller-manager, scheduler, kube-proxy, DNS and optionally etcd) through node-scoped pod discovery. Requires mode daemonset; loopback components (controller-manager, scheduler, kube-proxy, etcd) also require hostNetwork. No metric filtering: every metric a component exposes is shipped. On managed control planes (EKS/GKE/AKS) controller-manager, scheduler and etcd stay silent. Targets, ports and label rules can be overridden by deep-merging receivers of receiver_creator/control_plane through `config`.",
+          "properties": {
+            "enabled": {
+              "description": "Specifies whether the collector should scrape the Kubernetes control plane (controller-manager, scheduler, kube-proxy, DNS and optionally etcd). Requires mode daemonset and hostNetwork.",
+              "type": "boolean"
+            },
+            "scrapeInterval": {
+              "description": "Scrape interval for every control plane component.",
+              "type": "string"
+            },
+            "controllerManager": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Specifies whether the collector should scrape kube-controller-manager.",
+                  "type": "boolean"
+                }
+              }
+            },
+            "scheduler": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Specifies whether the collector should scrape kube-scheduler.",
+                  "type": "boolean"
+                }
+              }
+            },
+            "proxy": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Specifies whether the collector should scrape kube-proxy.",
+                  "type": "boolean"
+                }
+              }
+            },
+            "dns": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Specifies whether the collector should scrape DNS (CoreDNS).",
+                  "type": "boolean"
+                },
+                "nodeLocal": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "description": "Specifies whether the collector should also scrape the NodeLocal DNSCache addon (k8s-app=node-local-dns, port 9253). Requires dns.enabled.",
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            },
+            "etcd": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Specifies whether the collector should scrape etcd.",
+                  "type": "boolean"
+                },
+                "port": {
+                  "description": "etcd metrics port. Empty means 2381 (http), or 2379 (https) when secret.name is set.",
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "skipVerify": {
+                  "description": "Skip verification of the etcd serving certificate (only used with secret.name). When false, secret.caFile is required.",
+                  "type": "boolean"
+                },
+                "secret": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "Name of an EXISTING Secret holding the etcd client certificate. The chart never creates Secrets. Empty means plain http.",
+                      "type": "string"
+                    },
+                    "clientCert": {
+                      "description": "Key name of the client certificate inside the Secret.",
+                      "type": "string"
+                    },
+                    "clientKey": {
+                      "description": "Key name of the client private key inside the Secret.",
+                      "type": "string"
+                    },
+                    "caFile": {
+                      "description": "Key name of the CA certificate inside the Secret.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "metadata": {
           "type": "object",
           "additionalProperties": false,
@@ -1008,6 +1493,10 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "histogramBuckets": {
+                  "description": "Histogram buckets for DB span metrics. When empty, spanMetrics.histogramBuckets is used.",
+                  "type": "array"
+                },
                 "enabled": {
                   "description": "Specifies whether the collector should configure spanmetrics metrics connector for db spans.",
                   "type": "boolean"
@@ -1074,6 +1563,16 @@
                 }
               }
             },
+            "messagingDimensions": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Specifies whether to add messaging.* dimensions to span metrics.",
+                  "type": "boolean"
+                }
+              }
+            },
             "namespace": {
               "description": "Defines the namespace of the generated metrics. If namespace provided, generated metric name will be added namespace. prefix.",
               "type": "string"
@@ -1101,6 +1600,23 @@
             "extraDimensions": {
               "description": "Specifies additional dimensions.",
               "type": "array"
+            },
+            "tenant": {
+              "description": "Opt-in cx.tenant.name dimension for span metrics.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "sourceAttributes": {
+                  "description": "Span or resource attributes to read the tenant from, in priority order.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
             },
             "spanNameReplacePattern": {
               "description": "Configures a regex pattern to replace the span name.",
@@ -1147,6 +1663,10 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "histogramBuckets": {
+                  "description": "Histogram buckets for DB span metrics. When empty, spanMetricsMulti.defaultHistogramBuckets is used.",
+                  "type": "array"
+                },
                 "enabled": {
                   "description": "Specifies whether the collector should configure spanmetrics metrics connector for db spans.",
                   "type": "boolean"
@@ -1209,6 +1729,16 @@
               "properties": {
                 "enabled": {
                   "description": "Specifies whether to enable error tracking.",
+                  "type": "boolean"
+                }
+              }
+            },
+            "messagingDimensions": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Specifies whether to add messaging.* dimensions to span metrics.",
                   "type": "boolean"
                 }
               }
@@ -1802,6 +2332,50 @@
             }
           }
         },
+        "dbSemConv": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "Specifies whether to backfill missing database semantic convention attributes on source spans before export and metric generation.",
+              "type": "boolean",
+              "default": false
+            },
+            "dbNamespace": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Backfill missing db.namespace on source spans from legacy database attributes when dbSemConv is enabled. Existing values are preserved.",
+                  "type": "boolean",
+                  "default": true
+                }
+              }
+            },
+            "dbCollection": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Backfill missing db.collection.name on source spans from legacy database attributes when dbSemConv is enabled. Existing values are preserved.",
+                  "type": "boolean",
+                  "default": true
+                }
+              }
+            },
+            "dbOperation": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Backfill missing db.operation.name on source spans from legacy database attributes when dbSemConv is enabled. Existing values are preserved.",
+                  "type": "boolean",
+                  "default": true
+                }
+              }
+            }
+          }
+        },
         "kubernetesResources": {
           "type": "object",
           "additionalProperties": false,
@@ -1871,6 +2445,11 @@
               "description": "Specifies whether to enable remote fleet management.",
               "type": "boolean"
             },
+            "acceptsRestartCommand": {
+              "description": "Specifies whether the direct Collector-to-Fleet-Management connection accepts restart commands. This is always enabled when the Supervisor preset is enabled.",
+              "type": "boolean",
+              "default": false
+            },
             "supervisor": {
               "type": "object",
               "additionalProperties": false,
@@ -1878,6 +2457,11 @@
                 "enabled": {
                   "description": "Specifies whether to enable the Supervisor for fleet management.",
                   "type": "boolean"
+                },
+                "collectorUpgrades": {
+                  "description": "Enables the AcceptsPackages and ReportsPackageStatuses OpAMP capabilities for the Supervisor.",
+                  "type": "boolean",
+                  "default": true
                 },
                 "minimalCollectorConfig": {
                   "description": "Specifies whether to use a minimal Collector config.",
@@ -2303,7 +2887,7 @@
               "type": "boolean"
             },
             "offCpuThreshold": {
-              "description": "Enable off-CPU profiling (0 disables).",
+              "description": "Deprecated compatibility setting. It is accepted but not rendered until the released profiler image includes the offcpu extension.",
               "type": "number"
             },
             "interpreters": {

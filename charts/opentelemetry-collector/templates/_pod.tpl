@@ -71,7 +71,7 @@ containers:
             apiVersion: v1
             fieldPath: metadata.name
       {{- end }}
-      {{- if or .Values.presets.kubeletMetrics.enabled .Values.presets.kubernetesExtraMetrics.perNode (and .Values.presets.otlpExporter.enabled (contains "K8S_NODE_IP" .Values.presets.otlpExporter.endpoint)) }}
+      {{- if or .Values.presets.kubeletMetrics.enabled .Values.presets.kubernetesExtraMetrics.perNode .Values.presets.kubeletPrometheusMetrics.enabled (and .Values.presets.otlpExporter.enabled (contains "K8S_NODE_IP" .Values.presets.otlpExporter.endpoint)) }}
       - name: K8S_NODE_IP
         valueFrom:
           fieldRef:
@@ -251,6 +251,11 @@ containers:
         subPath: {{ .subPath }}
         {{- end }}
       {{- end }}
+      {{- if and .Values.presets.k8sControlPlaneMetrics.enabled .Values.presets.k8sControlPlaneMetrics.etcd.enabled .Values.presets.k8sControlPlaneMetrics.etcd.secret.name }}
+      - name: control-plane-etcd
+        mountPath: /etc/otelcol/control-plane-etcd
+        readOnly: true
+      {{- end }}
       {{- if .Values.presets.logsCollection.enabled }}
       {{- if .Values.isWindows }}
       - name: varlogpods
@@ -277,6 +282,22 @@ containers:
         readOnly: true
       {{- end }}
       {{- if .Values.presets.hostMetrics.enabled }}
+      {{- if and .Values.presets.hardenedMode.enabled (not .Values.isWindows) }}
+      {{- if and (ne .Values.distribution "ecs") (ne .Values.distribution "standalone") (ne .Values.distribution "macos") }}
+      - name: host-dev
+        mountPath: /hostfs/dev
+        readOnly: true
+      - name: host-proc
+        mountPath: /hostfs/proc
+        readOnly: true
+      - name: host-run-udev-data
+        mountPath: /hostfs/run/udev/data
+        readOnly: true
+      - name: host-sys
+        mountPath: /hostfs/sys
+        readOnly: true
+      {{- end }}
+      {{- else }}
       {{- if .Values.isWindows }}
       - mountPath: "C:\\hostfs"
         name: hostfs
@@ -287,6 +308,12 @@ containers:
         readOnly: true
         mountPropagation: HostToContainer
       {{- end }}
+      {{- end }}
+      {{- end }}
+      {{- if and .Values.presets.hardenedMode.enabled .Values.presets.ecsLogsCollection.enabled (not .Values.isWindows) }}
+      - name: hostfs-varlibdockercontainers
+        mountPath: /hostfs/var/lib/docker/containers
+        readOnly: true
       {{- end }}
       {{- if and .Values.presets.ebpfProfiler.enabled (not .Values.isWindows) }}
       - name: lsb-release
@@ -394,6 +421,11 @@ volumes:
     secret:
       secretName: {{ .secretName }}
   {{- end }}
+  {{- if and .Values.presets.k8sControlPlaneMetrics.enabled .Values.presets.k8sControlPlaneMetrics.etcd.enabled .Values.presets.k8sControlPlaneMetrics.etcd.secret.name }}
+  - name: control-plane-etcd
+    secret:
+      secretName: {{ .Values.presets.k8sControlPlaneMetrics.etcd.secret.name }}
+  {{- end }}
   {{- if .Values.presets.logsCollection.enabled }}
   {{- if .Values.isWindows }}
   - name: varlogpods
@@ -426,6 +458,22 @@ volumes:
       type: Directory
   {{- end }}
   {{- if .Values.presets.hostMetrics.enabled }}
+  {{- if and .Values.presets.hardenedMode.enabled (not .Values.isWindows) }}
+  {{- if and (ne .Values.distribution "ecs") (ne .Values.distribution "standalone") (ne .Values.distribution "macos") }}
+  - name: host-dev
+    hostPath:
+      path: /dev
+  - name: host-proc
+    hostPath:
+      path: /proc
+  - name: host-run-udev-data
+    hostPath:
+      path: /run/udev/data
+  - name: host-sys
+    hostPath:
+      path: /sys
+  {{- end }}
+  {{- else }}
   {{- if .Values.isWindows }}
   - name: hostfs
     hostPath:
@@ -435,6 +483,12 @@ volumes:
     hostPath:
       path: /
   {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- if and .Values.presets.hardenedMode.enabled .Values.presets.ecsLogsCollection.enabled (not .Values.isWindows) }}
+  - name: hostfs-varlibdockercontainers
+    hostPath:
+      path: /var/lib/docker/containers
   {{- end }}
   {{- if and .Values.presets.ebpfProfiler.enabled (not .Values.isWindows) }}
   - name: lsb-release

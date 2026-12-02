@@ -6,10 +6,10 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.136.6
+    helm.sh/chart: opentelemetry-collector-0.143.10
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
-    app.kubernetes.io/version: "0.156.0"
+    app.kubernetes.io/version: "0.165.0"
     app.kubernetes.io/managed-by: Helm
 data:
   relay: |
@@ -118,7 +118,7 @@ data:
           - delete_key(datapoint.attributes, "otel_scope_name") where datapoint.attributes["service.name"]
             == "opentelemetry-collector"
     receivers:
-      filelog/iis:
+      file_log/iis:
         header:
           metadata_operators:
           - if: body matches "^#Fields:"
@@ -138,12 +138,19 @@ data:
           trim_space: true
           type: csv_parser
         start_at: beginning
-      hostmetrics:
+      host_metrics:
         collection_interval: 10s
         scrapers:
           cpu:
             metrics:
+              system.cpu.time:
+                attributes:
+                - cpu
+                - state
               system.cpu.utilization:
+                attributes:
+                - cpu
+                - state
                 enabled: true
           disk: null
           filesystem:
@@ -203,7 +210,7 @@ data:
           - windowseventlog/system
           - windowseventlog/application
           - windowseventlog/security
-          - filelog/iis
+          - file_log/iis
           - otlp
         metrics:
           exporters:
@@ -212,7 +219,7 @@ data:
           - memory_limiter
           - transform/prometheus
           receivers:
-          - hostmetrics
+          - host_metrics
           - prometheus
           - iis
           - otlp

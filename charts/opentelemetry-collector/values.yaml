@@ -7,6 +7,9 @@ global:
   defaultApplicationName: ""
   defaultSubsystemName: ""
   deploymentEnvironmentName: ""
+  # Sets deployment.environment.type (for example production, staging, development) via
+  # OTEL_RESOURCE_ATTRIBUTES when the resourceDetection preset is enabled.
+  deploymentEnvironmentType: ""
 
 nameOverride: ""
 fullnameOverride: ""
@@ -153,6 +156,79 @@ extraConfig: {}
 # .Values.config and use the other fields supplied in the
 # values.yaml to configure k8s as necessary.
 presets:
+  # Collect PostgreSQL and MySQL metrics and optional query and catalog events.
+  dbMonitoring:
+    enabled: false
+    mysql: []
+    # - name: storefront
+    #   host: storefront-db.example.com
+    #   port: 3306
+    #   username: otel
+    #   auth:
+    #     password: ${env:MYSQL_PASSWORD}
+    #     # aws_iam: {region: us-east-1}
+    #   # For IAM with metrics or catalog collection, set a password for the SQL receivers.
+    #   # sqlAuth: {username: otel_catalog, password: '${env:MYSQL_CATALOG_PASSWORD}'}
+    #   instanceId: production/storefront
+    #   metrics: {enabled: true}
+    #   querySamples: {enabled: false}
+    #   topQueries: {enabled: false, planEvents: false, planCacheTTL: 1h}
+    #   catalog: {enabled: false}
+    #   receivers:
+    #     performance: {collectionInterval: 60s}
+    #     health: {collectionInterval: 60s}
+    #     tables: {collectionInterval: 5m}
+    #     querySamples: {collectionInterval: 60s}
+    #     topQueries: {collectionInterval: 60s}
+    #     details: {collectionInterval: 5m, initialDelay: 30s}
+    #     schema: {collectionInterval: 5m, initialDelay: 30s}
+    #   # For self-hosted MySQL, mount the log directory into the collector first.
+    #   # serverLogs:
+    #   #   errorPaths: [/var/log/mysql/error.log.*.json]
+    #   #   slowPaths: [/var/log/mysql/slow.log]
+    postgresql: []
+    # - name: orders
+    #   host: orders-db.example.com
+    #   port: 5432                       # Default: 5432.
+    #   username: otel
+    #   auth:                            # Choose exactly one method for the target.
+    #     password: ${env:ORDERS_DB_PASSWORD}
+    #     # aws_iam:
+    #     #   region: us-east-1
+    #   instanceId: production/orders    # Stable database identity.
+    #   connectDatabase: postgres        # Default: postgres.
+    #   databases: [orders, billing]     # Default: [connectDatabase].
+    #   collectionInterval: 5m           # Optional override for metrics and native samples.
+    #   excludeUsers: [otel, rdsadmin, otel_catalog]  # Replaces default exclusions.
+    #   excludeDatabases: [rdsadmin]    # Default on RDS and Aurora.
+    #   rdsLogs:
+    #     enabled: false
+    #     logGroup: /aws/rds/instance/orders-db/postgresql # Override if the RDS identifier differs from name.
+    #     region: us-east-1              # Defaults to auth.aws_iam.region.
+    #     pollInterval: 30s
+    #     initialLookback: 1m
+    #   receivers:                      # Each accepts collectionInterval, initialDelay and timeout.
+    #     performance: {collectionInterval: 60s}
+    #     health: {collectionInterval: 60s}
+    #     tables: {collectionInterval: 5m}
+    #     querySamples: {collectionInterval: 60s}
+    #     activitySnapshots: {collectionInterval: 10s}
+    #     topQueries: {collectionInterval: 60s}
+    #     details: {collectionInterval: 5m, initialDelay: 30s}
+    #     schema: {collectionInterval: 5m, initialDelay: 3m} # RDS and Aurora start after 30s.
+    #   tls:
+    #     insecure: false                # Default: use TLS.
+    #     insecure_skip_verify: false    # Default: verify certificate and name.
+    #     ca_file: /etc/db-certs/ca.pem
+    #   resourceAttributes:              # Metadata for the database, not the collector.
+    #     k8s.cluster.name: production
+    #     k8s.namespace.name: databases
+    #     k8s.statefulset.name: orders-db
+    #   metrics: {enabled: true}         # Includes health and per-database table metrics.
+    #   querySamples: {enabled: false}
+    #   activitySnapshots: {enabled: false}
+    #   topQueries: {enabled: false, planCacheTTL: 1h}
+    #   catalog: {enabled: false}         # Instance settings and per-database schemas.
   # Adds ECS container logs attributes enrichment processor that extracts container_id from log.file.path
   # NOTE: The preset name is incorrect; it should be ecsContainerAttributes.
   ecsAttributesContainerLogs:
@@ -160,8 +236,8 @@ presets:
     profilesServiceName:
       enabled: false
   # Configures the collector to collect ECS container logs from the host.
-  # Adds a filelog receiver pointed at /hostfs/var/lib/docker/containers and
-  # relies on the hostfs mount. Best used with mode = daemonset.
+  # Adds a filelog receiver pointed at /hostfs/var/lib/docker/containers.
+  # Best used with mode = daemonset.
   ecsLogsCollection:
     enabled: false
     # Time since last read of data from file, after which currently buffered log should be send to pipeline. A value of 0 will disable forced flushing.
@@ -312,7 +388,8 @@ presets:
     probabilisticThreshold: 100
     # Enable verbose tracer logging.
     verboseMode: false
-    # Enable off-CPU profiling (0 disables, range 0..1).
+    # Deprecated compatibility setting. It is accepted but not rendered until
+    # the released profiler image includes the offcpu extension.
     offCpuThreshold: 0
     # Per-interpreter (unwinder) configuration, passed through to the profiling
     # receiver. All unwinders are enabled by default; set an entry to disable one.
@@ -323,13 +400,27 @@ presets:
     #   hotspot:
     #     disabled: true
     interpreters: {}
+  # Reduces the host filesystem access added by the hostMetrics preset on Linux.
+  # For standard Linux Kubernetes deployments, it mounts only /dev, /proc,
+  # /run/udev/data, and /sys.
+  # The filesystem scraper is disabled by default because /hostfs is not the host root.
+  # To enable it, use extraVolumes and extraVolumeMounts to expose each filesystem
+  # under /hostfs, then configure config.receivers.host_metrics.scrapers.filesystem.
+  hardenedMode:
+    enabled: false
   # Configures the collector to collect host metrics.
-  # Adds the hostmetrics receiver to the metrics pipeline
+  # Adds the host_metrics receiver to the metrics pipeline
   # and adds the necessary volumes and volume mounts.
   # Best used with mode = daemonset.
   # See https://opentelemetry.io/docs/kubernetes/collector/components/#host-metrics-receiver for details on the receiver.
   hostMetrics:
     enabled: false
+    # Attributes to include on system.cpu.time and system.cpu.utilization.
+    # The default preserves per-logical-CPU metrics from Collector versions before 0.157.0.
+    # Set to [state] to aggregate metrics across logical CPUs without the cpu attribute.
+    cpuAttributes:
+      - cpu
+      - state
     # Enables process scraper for hostMetrics
     # This needs privileged security context
     process:
@@ -414,6 +505,123 @@ presets:
     # When false (default), collects only kubernetes_build_info metric. When true, collect all API server metrics.
     scrapeAll: false
 
+  # Configures the collector to scrape the kubelet's own Prometheus endpoint (/metrics) on the local node.
+  # Complements kubeletMetrics (kubeletstats, /stats/summary) and kubernetesExtraMetrics (/metrics/cadvisor).
+  # Best used with mode = daemonset.
+  kubeletPrometheusMetrics:
+    enabled: false
+    # When false (default), collects a curated set of kubelet health metrics. When true, collect all kubelet metrics.
+    scrapeAll: false
+    # When true (default), maps kubelet labels to OpenTelemetry semantic conventions
+    # (e.g. namespace -> k8s.namespace.name, pod -> k8s.pod.name).
+    semconv: true
+
+  # Configures the collector to scrape the Kubernetes control plane (CX-41498):
+  # kube-controller-manager, kube-scheduler, kube-proxy, DNS (CoreDNS, optionally NodeLocal DNSCache) and etcd.
+  # kube-apiserver is NOT part of this preset: apiserver coverage lives in `kubernetesApiServerMetrics`.
+  #
+  # Requirements (hard-checked at render time):
+  #   * mode: daemonset    - targets are node-local, every agent scrapes only the pods on its own node.
+  #   * hostNetwork: true  - kubeadm binds controller-manager, scheduler, kube-proxy and etcd metrics to
+  #                          127.0.0.1, so they are scraped as 127.0.0.1:<port> from the host network namespace.
+  #   * tolerations for the control-plane taint, so an agent also runs on control-plane nodes. The preset does
+  #     NOT add them (no preset changes pod scheduling); see examples/daemonset-control-plane-metrics.
+  #
+  # Discovery: a dedicated k8s_observer/control_plane + receiver_creator/control_plane pair (node-scoped through
+  # K8S_NODE_NAME) matches `type == "pod"` in kube-system by label. A `prometheus` receiver with an explicit
+  # job_name is used per component, so `service.name` (the job_name) is stable.
+  # Resource attributes k8s.pod.name, k8s.pod.uid and k8s.namespace.name (receiver_creator) identify the scraped pod.
+  # For k8s.node.name, enable `presets.kubernetesAttributes`.
+  #
+  # No metric filtering: every metric a component exposes is shipped (expect a few hundred series per enabled
+  # component per node). Drop what you do not need with a `filter` processor in `config`
+  # (adding one replaces the default `config.service.pipelines.metrics.processors` list, so restate memory_limiter etc.).
+  #
+  # Authentication:
+  #   * controller-manager / scheduler (https): the ServiceAccount token. kubeadm configures delegated authorization
+  #     (--authorization-kubeconfig), so the chart's ClusterRole grant `nonResourceURLs: ["/metrics"] get` is enough.
+  #     Serving certificates are self-signed, so insecure_skip_verify is on.
+  #   * kube-proxy, CoreDNS, NodeLocal DNS, etcd (default): plain http, no authentication.
+  #   * etcd with `secret.name`: mTLS on :2379 with a client certificate from an EXISTING Secret.
+  #
+  # Troubleshooting a silent component (check the collector log / `up` metric):
+  #   * connection refused   -> the component is not on 127.0.0.1 or hostNetwork is off.
+  #   * TLS failure          -> serving certificate not trusted / wrong scheme; etcd needs `secret` for :2379.
+  #   * 401                  -> ServiceAccount token not presented or not accepted by the component.
+  #   * 403                  -> RBAC: ClusterRole is missing `nonResourceURLs: ["/metrics"] get`.
+  #   * no target at all     -> no pod matched the label rule in kube-system (see the support matrix).
+  #
+  # Support matrix (component x distribution):
+  #   kubeadm / kind / minikube : controllerManager, scheduler, proxy, dns, etcd (default labels and ports).
+  #   kops                      : controllerManager/scheduler use `k8s-app=kube-controller-manager|kube-scheduler`
+  #                               (matched by default). etcd runs as etcd-manager (`k8s-app=etcd-manager-main`,
+  #                               `etcd-manager-events`) and kube-proxy may lack the `k8s-app` label: these need a
+  #                               raw `config` override of receiver_creator/control_plane (see below).
+  #   EKS / GKE / AKS           : proxy and dns work. controllerManager, scheduler and etcd run on the hidden managed
+  #                               control plane: no pod matches, they stay silent (harmless; disable them to be explicit).
+  #                               GKE ships kube-dns (not CoreDNS, same `k8s-app=kube-dns` label, different metrics
+  #                               ports): set `dns.enabled: false` there.
+  #   k3s / RKE2                : not supported, the control plane is embedded in one process (no pods).
+  #   OpenShift                 : this preset finds nothing (no kube-system kube-proxy/CoreDNS; cm/sched/etcd use
+  #                               operator-reserved TLS client certs; apiserver coverage is
+  #                               `kubernetesApiServerMetrics`). Note hostNetwork DaemonSets need the `hostnetwork` SCC.
+  #
+  # Escape hatch: the targets, ports and label rules are not configurable here. To change them, deep-merge your own
+  # `config.receivers["receiver_creator/control_plane"].receivers` entries (same receiver names, e.g.
+  # `prometheus/scheduler`) over the preset output through `config`. Single-stack IPv6 clusters need this override
+  # too: the loopback components (controllerManager, scheduler, proxy, etcd) target `127.0.0.1`, so point them
+  # at `[::1]:<port>`.
+  k8sControlPlaneMetrics:
+    # Flipping this on activates controllerManager + scheduler + proxy + dns. etcd stays opt-in.
+    enabled: false
+    scrapeInterval: 30s
+    # Note: service.instance.id is `127.0.0.1:<port>` on every node for the loopback components. To tell nodes apart
+    # in a backend, enable `presets.kubernetesAttributes` (k8s.node.name) or use k8s.pod.* instead.
+    # Labels: component=kube-controller-manager + tier=control-plane (kubeadm) or k8s-app=kube-controller-manager (kops).
+    controllerManager:
+      enabled: true
+    # Labels: component=kube-scheduler + tier=control-plane (kubeadm) or k8s-app=kube-scheduler (kops).
+    scheduler:
+      enabled: true
+    # Labels: k8s-app=kube-proxy (kube-proxy DaemonSet, metrics on 127.0.0.1:10249).
+    proxy:
+      enabled: true
+    # CoreDNS, label k8s-app=kube-dns (kept by CoreDNS for compatibility), scraped on the pod IP, port 9153.
+    # Overlap: kubeadm's kube-dns Service carries prometheus.io/scrape: "true" and port: "9153". If
+    # prometheusAnnotationDiscovery with service rules is enabled, disable dns here to avoid duplicate series
+    # under a different service.name.
+    dns:
+      enabled: true
+      # NodeLocal DNSCache addon (label k8s-app=node-local-dns, metrics :9253 on the pod IP). Needs dns.enabled
+      # (render fails otherwise).
+      nodeLocal:
+        enabled: false
+    # Labels: component=etcd + tier=control-plane (kubeadm).
+    etcd:
+      enabled: false
+      # "" means 2381 (http, kubeadm listen-metrics-urls=http://127.0.0.1:2381), or 2379 (https) when secret.name is set.
+      port: ""
+      # Skip verifying the etcd serving certificate (only used with secret.name). When false, secret.caFile is required.
+      skipVerify: true
+      # mTLS on :2379 using a client certificate from an EXISTING Secret in the release namespace.
+      # The chart never creates Secrets (private keys in values would leak through the Helm release history).
+      # The Secret is mounted at /etc/otelcol/control-plane-etcd; the keys below are the key NAMES inside it.
+      #
+      # WARNING: on kubeadm the certificate commonly suggested for this, /etc/kubernetes/pki/etcd/healthcheck-client.crt/.key,
+      # is cluster-admin equivalent: etcd has no RBAC there, so any valid client certificate has full read/write
+      # access to etcd, i.e. every Secret in the cluster. Anyone who can read the Secret created from it (or the
+      # collector pod) owns the cluster. Prefer the default plain-http listener on 127.0.0.1:2381 (leave `secret`
+      # empty): it needs no Secret and is loopback-only on kubeadm. If you need mTLS, use a least-privilege
+      # client certificate, or a dedicated etcd user/role limited to metrics if etcd RBAC is enabled. Never reuse
+      # the apiserver-etcd-client or healthcheck-client certificates for a monitoring agent.
+      # Key names below are the keys inside your Secret (e.g. tls.crt, tls.key, ca.crt); the CA is
+      # /etc/kubernetes/pki/etcd/ca.crt on kubeadm.
+      secret:
+        name: ""
+        clientCert: ""
+        clientKey: ""
+        caFile: ""
+
   # Configures the collector to add k8s.cluster.name and cx.otel_integration.name
   # to metrics
   metadata:
@@ -433,6 +641,10 @@ presets:
       serviceVersion:
         enabled: true
       extraDimensions: []
+      # Histogram buckets for DB span metrics (spanmetrics/db and spanmetrics/db_compact).
+      # Empty (default) uses spanMetrics.histogramBuckets. DB calls are usually much faster than
+      # HTTP calls, so a finer list such as [100us, 1ms, 2ms, 5ms, 10ms, 50ms, 100ms, 250ms] may fit better.
+      histogramBuckets: []
       compactMetrics:
         enabled: true
         dropHistogram: false
@@ -442,6 +654,11 @@ presets:
     # Configures the collector to collect and export error information from spans.
     errorTracking:
       enabled: true
+    # Adds messaging.system, messaging.destination.name, messaging.operation.type and
+    # messaging.consumer.group.name to spanMetrics dimensions (calls_total, duration_ms_*).
+    # Disabled by default because it increases span metrics cardinality.
+    messagingDimensions:
+      enabled: false
     extraDimensions:
       - name: http.method
       - name: cgx.transaction
@@ -452,6 +669,14 @@ presets:
       - name: db.collection.name
       - name: db.system
       - name: graphql.operation.type
+    # Opt-in tenant dimension. When enabled, cx.tenant.name is set on spans from the first
+    # non-empty attribute in sourceAttributes (span attributes are checked before resource
+    # attributes) and added as a dimension to all span metrics, including compact and DB metrics.
+    # Spans that already carry cx.tenant.name keep it. High cardinality for single-tenant apps.
+    tenant:
+      enabled: false
+      sourceAttributes: []
+      # - cgx.company.id
     histogramBuckets:
       [1ms, 4ms, 10ms, 20ms, 50ms, 100ms, 200ms, 500ms, 1s, 2s, 5s]
 
@@ -480,8 +705,12 @@ presets:
     # serviceVersion:
     #   enabled: false
     # errorTracking uses presets.spanMetrics.errorTracking when spanMetricsMulti.errorTracking is unset.
+    # messagingDimensions uses presets.spanMetrics.messagingDimensions when spanMetricsMulti.messagingDimensions is unset.
+    # messagingDimensions:
+    #   enabled: false
     # dbMetrics:
     #   enabled: false
+    #   histogramBuckets: []  # empty uses defaultHistogramBuckets
     # compactMetrics:
     #   enabled: false
     extraDimensions:
@@ -838,6 +1067,15 @@ presets:
   # Applies semantic convention transformations.
   semconv:
     enabled: false
+  # Backfill missing DB attributes on source spans before export and metric generation.
+  dbSemConv:
+    enabled: false
+    dbNamespace:
+      enabled: true
+    dbCollection:
+      enabled: true
+    dbOperation:
+      enabled: true
   # Configures Kubernetes Object receiver to collect Kubernetes Resources.
   kubernetesResources:
     enabled: false
@@ -855,13 +1093,18 @@ presets:
   # Configures the collector to communicate with the remote Coralogix fleet management service.
   fleetManagement:
     enabled: false
+    # Allows the direct Collector-to-Fleet-Management connection to accept restart commands.
+    # This is always enabled when the Supervisor preset is enabled.
+    acceptsRestartCommand: false
     # IMPORTANT: The `supervisor` preset is in alpha stage and under heavy development.
     # It's not recommended for use in production environments.
     # Support will be provided only when it reaches a stable release.
     supervisor:
       # Version of the Supervised Collector image to use when the Supervisor preset is enabled.
-      imageVersion: 0.12.0
+      imageVersion: 0.20.0
       enabled: false
+      # Enables the AcceptsPackages and ReportsPackageStatuses OpAMP capabilities.
+      collectorUpgrades: true
       # Specifies whether to use a minimal Collector config.
       # When enabled, the Collector configuration will not include any other
       # enabled preset, processors, exporters, etc.
@@ -1171,10 +1414,20 @@ presets:
       enabled: true
     # Allows setting the deployment environment name in OTEL_RESOURCE_ATTRIBUTES.
     deploymentEnvironmentName: ""
+    # Allows setting the deployment environment type in OTEL_RESOURCE_ATTRIBUTES
+    # (falls back to global.deploymentEnvironmentType).
+    deploymentEnvironmentType: ""
 
 configMap:
   # Specifies whether a configMap should be created (true by default)
   create: true
+
+# Rewrite deprecated component names (e.g. k8sattributes -> k8s_attributes
+# processor, filelog -> file_log and hostmetrics -> host_metrics receivers,
+# otlp -> otlp_grpc and otlphttp -> otlp_http exporters, k8snode -> k8s_api
+# resourcedetection detector) in the generated config. Set to false if using
+# older Collector images that do not recognize the new names.
+rewriteDeprecatedComponentNames: true
 
 # Base collector configuration.
 # Supports templating. To escape existing instances of {{ }}, use {{` <original content> `}}.
