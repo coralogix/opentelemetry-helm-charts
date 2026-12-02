@@ -971,6 +971,7 @@ profiling.coralogix.com/enabled: {{ ternary "true" "false" (eq $filter.mode "inc
 {{- define "opentelemetry-collector.profilesAnnotationFilterConfig" -}}
 {{- $filter := .Values.presets.profilesAnnotationFilter }}
 {{- $annotations := include "opentelemetry-collector.profilesAnnotationFilterAnnotations" .Values | fromYaml }}
+{{- $userExtractAnnotations := .userExtractAnnotations }}
 processors:
   filter/profiles_annotations:
     error_mode: ignore
@@ -979,11 +980,35 @@ processors:
         {{- range $key, $value := $annotations }}
         {{- $attribute := printf "k8s.annotation.%s" $key }}
         {{- if eq $filter.mode "include" }}
-        - instrumentation_scope.name == {{ $filter.scopeName | quote }} and resource.attributes[{{ $attribute | quote }}] != {{ $value | quote }}
+        {{- $condition := printf "instrumentation_scope.name == %s and resource.attributes[%s] != %s" ($filter.scopeName | quote) ($attribute | quote) ($value | quote) }}
+        - {{ $condition | quote }}
         {{- else }}
-        - instrumentation_scope.name == {{ $filter.scopeName | quote }} and resource.attributes[{{ $attribute | quote }}] == {{ $value | quote }}
+        {{- $condition := printf "instrumentation_scope.name == %s and resource.attributes[%s] == %s" ($filter.scopeName | quote) ($attribute | quote) ($value | quote) }}
+        - {{ $condition | quote }}
         {{- end }}
         {{- end }}
+{{- /* The matched annotations must also be extracted by k8sattributes/profiles for the
+       filter to see them; entries the user already extracts are emitted verbatim first,
+       preset entries after, deduped by tag_name with the user's entry winning. */}}
+  k8sattributes/profiles:
+    extract:
+      annotations:
+      {{- $seenTagNames := list }}
+      {{- range $entry := $userExtractAnnotations | default (list) }}
+      {{- $seenTagNames = append $seenTagNames $entry.tag_name }}
+      - tag_name: {{ $entry.tag_name | quote }}
+        key: {{ $entry.key | quote }}
+        from: {{ ($entry.from | default "pod") | quote }}
+      {{- end }}
+      {{- range $key, $value := $annotations }}
+      {{- $tagName := printf "k8s.annotation.%s" $key }}
+      {{- if not (has $tagName $seenTagNames) }}
+      {{- $seenTagNames = append $seenTagNames $tagName }}
+      - tag_name: {{ $tagName | quote }}
+        key: {{ $key | quote }}
+        from: pod
+      {{- end }}
+      {{- end }}
 {{- end }}
 
 {{- define "opentelemetry-collector.applyProfilesAnnotationFilterConfig" -}}
@@ -997,19 +1022,14 @@ processors:
 {{- if not .Values.Values.presets.profilesCollection.enabled }}
 {{- fail "[ERROR] presets.profilesAnnotationFilter requires presets.profilesCollection.enabled, which creates the profiles pipeline" }}
 {{- end }}
-{{- $config := mustMergeOverwrite (include "opentelemetry-collector.profilesAnnotationFilterConfig" .Values | fromYaml) .config }}
-{{- $annotations := include "opentelemetry-collector.profilesAnnotationFilterAnnotations" .Values.Values | fromYaml }}
-{{- $k8sattributes := index $config.processors "k8sattributes/profiles" }}
+{{- $k8sattributes := index .config.processors "k8sattributes/profiles" }}
+{{- $userExtractAnnotations := list }}
 {{- if and $k8sattributes $k8sattributes.extract }}
-{{- $extractAnnotations := $k8sattributes.extract.annotations | default (list) }}
-{{- range $key, $value := $annotations }}
-{{- $entry := dict "tag_name" (printf "k8s.annotation.%s" $key) "key" $key "from" "pod" }}
-{{- if not (has $entry (coalesce ($k8sattributes.extract.annotations | default (list)) (list))) }}
-{{- $extractAnnotations = append $extractAnnotations $entry }}
+{{- $userExtractAnnotations = $k8sattributes.extract.annotations | default (list) }}
 {{- end }}
-{{- end }}
-{{- $_ := set $k8sattributes.extract "annotations" $extractAnnotations }}
-{{- else }}
+{{- $config := mustMergeOverwrite (include "opentelemetry-collector.profilesAnnotationFilterConfig" (dict "Values" .Values.Values "userExtractAnnotations" $userExtractAnnotations) | fromYaml) .config }}
+{{- $mergedK8sattributes := index $config.processors "k8sattributes/profiles" }}
+{{- if or (not $mergedK8sattributes) (not $mergedK8sattributes.extract) }}
 {{- fail "[ERROR] presets.profilesAnnotationFilter requires the k8sattributes/profiles processor with an extract block, which presets.profilesK8sAttributes provides; remove any override that nulls it (config.processors.k8sattributes/profiles)" }}
 {{- end }}
 {{- if $config.service.pipelines.profiles }}
