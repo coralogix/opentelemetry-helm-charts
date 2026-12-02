@@ -19,8 +19,6 @@ config:
 presets:
   k8sResourceAttributes:
     enabled: true
-  batch:
-    enabled: true
   collectorMetrics:
     enabled: false
   jaegerReceiver:

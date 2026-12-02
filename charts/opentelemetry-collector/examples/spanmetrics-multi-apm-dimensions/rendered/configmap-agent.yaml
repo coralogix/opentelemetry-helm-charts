@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.143.10
+    helm.sh/chart: opentelemetry-collector-0.143.11
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -199,10 +199,6 @@ data:
       health_check:
         endpoint: ${env:MY_POD_IP}:13133
     processors:
-      batch:
-        send_batch_max_size: 2048
-        send_batch_size: 1024
-        timeout: 1s
       filter/db_spanmetrics:
         traces:
           span:
@@ -400,7 +396,6 @@ data:
           - resourcedetection/region
           - resourcedetection/env
           - k8s_attributes
-          - batch
           receivers:
           - otlp
         metrics:
@@ -414,7 +409,6 @@ data:
           - k8s_attributes
           - transform/spanmetricsmulti
           - transform/prometheus
-          - batch
           receivers:
           - spanmetrics/0
           - spanmetrics/default
@@ -427,7 +421,6 @@ data:
           processors:
           - memory_limiter
           - transform/spanmetricsmulti
-          - batch
           receivers:
           - spanmetrics/compact
         traces:
@@ -443,15 +436,13 @@ data:
           - k8s_attributes
           - transform/spanmetricsmulti
           - redaction/spanname
-          - batch
           receivers:
           - otlp
         traces/0:
           exporters:
           - debug
           - spanmetrics/0
-          processors:
-          - batch
+          processors: []
           receivers:
           - routing
         traces/compact:
@@ -459,7 +450,6 @@ data:
           - spanmetrics/compact
           processors:
           - transform/compact
-          - batch
           receivers:
           - forward/compact
         traces/db:
@@ -468,15 +458,13 @@ data:
           processors:
           - filter/db_spanmetrics
           - transform/db
-          - batch
           receivers:
           - forward/db
         traces/default:
           exporters:
           - debug
           - spanmetrics/default
-          processors:
-          - batch
+          processors: []
           receivers:
           - routing
       telemetry:

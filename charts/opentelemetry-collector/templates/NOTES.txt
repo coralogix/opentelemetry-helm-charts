@@ -21,28 +21,6 @@
 {{ end }}
 {{ end }}
 
-{{- if .Values.presets.spanMetricsMulti.enabled }}
-{{- $hasPresetBatch := (default false .Values.presets.batch.enabled) }}
-{{- $configProcessors := (get (default (dict) .Values.config) "processors" | default (dict)) }}
-{{- $extraProcessors := (get (default (dict) .Values.extraConfig) "processors" | default (dict)) }}
-{{- $hasConfigBatch := hasKey $configProcessors "batch" }}
-{{- $hasExtraConfigBatch := hasKey $extraProcessors "batch" }}
-{{- if not (or $hasPresetBatch $hasConfigBatch $hasExtraConfigBatch) }}
-{{- fail "[ERROR] spanMetricsMulti preset requires the 'batch' processor to be configured. Enable 'presets.batch' or add 'config.processors.batch' or 'extraConfig.processors.batch'." }}
-{{- end }}
-{{- end }}
-
-{{- if .Values.presets.loadBalancing.enabled }}
-{{- $hasPresetBatch := (default false .Values.presets.batch.enabled) }}
-{{- $configProcessors := (get (default (dict) .Values.config) "processors" | default (dict)) }}
-{{- $extraProcessors := (get (default (dict) .Values.extraConfig) "processors" | default (dict)) }}
-{{- $hasConfigBatch := hasKey $configProcessors "batch" }}
-{{- $hasExtraConfigBatch := hasKey $extraProcessors "batch" }}
-{{- if not (or $hasPresetBatch $hasConfigBatch $hasExtraConfigBatch) }}
-{{- fail "[ERROR] loadBalancing preset requires the 'batch' processor to be configured. Enable 'presets.batch' or add 'config.processors.batch' or 'extraConfig.processors.batch'." }}
-{{- end }}
-{{- end }}
-
 {{- if not .Values.configMap.create }}
 [WARNING] "configMap" wil not be created and "config" will not take effect.
 {{ end }}
@@ -98,6 +76,53 @@
 
 {{- if .Values.presets.coralogixExporter.pipeline }}
 [WARNING] The variable "presets.coralogixExporter.pipeline" is deprecated. Use the variable "presets.coralogixExporter.pipelines" instead. If both are present, then the "presets.coralogixExporter.pipelines" will take a precedence.
+{{- end }}
+
+{{- $batch := .Values.presets.batch }}
+{{- if and $batch $batch.enabled }}
+{{- $targets := list }}
+{{- $loadBalancing := .Values.presets.loadBalancing }}
+{{- if and $loadBalancing.enabled $loadBalancing.sendingQueue $loadBalancing.sendingQueue.enabled $loadBalancing.sendingQueue.batch }}
+{{- $targets = append $targets "loadBalancing" }}
+{{- end }}
+{{- $otlp := .Values.presets.otlpExporter }}
+{{- $pipelines := default (list "all") $otlp.pipelines }}
+{{- if and $otlp.enabled $otlp.sendingQueue $otlp.sendingQueue.enabled $otlp.sendingQueue.batch (or (has "all" $pipelines) (has "logs" $pipelines) (has "metrics" $pipelines) (has "traces" $pipelines)) }}
+{{- $targets = append $targets "otlpExporter" }}
+{{- end }}
+{{- $timeout := default "1s" $batch.timeout }}
+{{- $immediate := regexMatch "^[-+]?([.0]+(ns|[uµμ]s|ms|s|m|h)?)+$" $timeout }}
+{{- $minSize := ternary 0 (dig "sendBatchSize" 1024 $batch) $immediate }}
+{{- $maxSize := dig "sendBatchMaxSize" 2048 $batch }}
+{{- $flushTimeout := ternary "200ms" $timeout $immediate }}
+[WARNING] presets.batch is deprecated and has no effect. Remove the presets.batch block from your Helm values.
+{{- if $targets }}
+
+To keep your item-based batch settings for the exporter presets below, merge this YAML into your Helm values:
+
+presets:
+{{- range $targets }}
+  {{ . }}:
+    sendingQueue:
+      batch:
+        sizer: items
+        minSize: {{ $minSize }}
+        maxSize: {{ $maxSize }}
+        flushTimeout: {{ $flushTimeout | quote }}
+{{- end }}
+{{- end }}
+
+An explicit sending_queue in config or extraConfig takes precedence over preset
+settings. For an exporter that needs these batch settings, merge the following
+under config.exporters.<exporter-name>.sending_queue.batch, or the matching
+extraConfig path.
+
+  sizer: items
+  min_size: {{ $minSize }}
+  max_size: {{ $maxSize }}
+  flush_timeout: {{ $flushTimeout | quote }}
+
+Coralogix and Resource Catalog presets use their own queue settings. Debug needs no batch settings.
 {{- end }}
 
 {{- if .Values.configMap.create }}

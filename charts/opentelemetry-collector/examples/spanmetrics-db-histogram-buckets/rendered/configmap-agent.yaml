@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.143.10
+    helm.sh/chart: opentelemetry-collector-0.143.11
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -174,10 +174,6 @@ data:
       health_check:
         endpoint: ${env:MY_POD_IP}:13133
     processors:
-      batch:
-        send_batch_max_size: 2048
-        send_batch_size: 1024
-        timeout: 1s
       filter/db_compact_spanmetrics:
         traces:
           span:
@@ -338,7 +334,6 @@ data:
           - coralogix
           processors:
           - memory_limiter
-          - batch
           receivers:
           - otlp
         metrics:
@@ -349,7 +344,6 @@ data:
           - memory_limiter
           - transform/spanmetrics
           - transform/prometheus
-          - batch
           receivers:
           - spanmetrics
           - spanmetrics/db
@@ -361,7 +355,6 @@ data:
           processors:
           - memory_limiter
           - transform/spanmetrics
-          - batch
           receivers:
           - spanmetrics/compact
         metrics/db_compact:
@@ -370,7 +363,6 @@ data:
           processors:
           - memory_limiter
           - transform/spanmetrics
-          - batch
           receivers:
           - spanmetrics/db_compact
         traces:
@@ -385,7 +377,6 @@ data:
           - memory_limiter
           - transform/spanmetrics
           - redaction/spanname
-          - batch
           receivers:
           - otlp
         traces/compact:
@@ -393,7 +384,6 @@ data:
           - spanmetrics/compact
           processors:
           - transform/compact
-          - batch
           receivers:
           - forward/compact
         traces/db:
@@ -402,7 +392,6 @@ data:
           processors:
           - filter/db_spanmetrics
           - transform/db
-          - batch
           receivers:
           - forward/db
         traces/db_compact:
@@ -411,7 +400,6 @@ data:
           processors:
           - filter/db_compact_spanmetrics
           - transform/db_compact
-          - batch
           receivers:
           - forward/db_compact
       telemetry:

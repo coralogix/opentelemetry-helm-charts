@@ -3,6 +3,10 @@
 ## OpenTelemetry Collector
 
 
+### v0.143.11 / 2026-12-01
+
+- [Change] Move preset-managed batching from the `batch` processor to exporter queues. The load-balancing and OTLP presets expose queue settings and default to byte-based batching with a 2 MiB cap. See the [batch preset migration guide](./UPGRADING.md#migrate-from-the-batch-preset).
+
 ### v0.143.10 / 2026-11-25
 
 - [Feat] Add MySQL targets to the DB monitoring preset for engine metrics, table health, and catalog snapshots.

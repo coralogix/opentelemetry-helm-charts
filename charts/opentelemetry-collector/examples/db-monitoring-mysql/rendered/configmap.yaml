@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.143.10
+    helm.sh/chart: opentelemetry-collector-0.143.11
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -180,7 +180,6 @@ data:
       health_check:
         endpoint: ${env:MY_POD_IP}:13133
     processors:
-      batch/db_monitoring: {}
       filter/db_monitoring_mysql_inventory-mysql_own_queries:
         error_mode: ignore
         logs:
@@ -1176,7 +1175,6 @@ data:
           - resource/db_monitoring_mysql_inventory-mysql
           - transform/db_monitoring_mysql_catalog
           - transform/db_monitoring_mysql_inventory-mysql_catalog_interval
-          - batch/db_monitoring
           receivers:
           - sql_query/db_monitoring_mysql_inventory-mysql_details
           - sql_query/db_monitoring_mysql_inventory-mysql_schema
@@ -1188,7 +1186,6 @@ data:
           - filter/db_monitoring_mysql_inventory-mysql_own_queries
           - resource/db_monitoring_mysql_inventory-mysql
           - transform/db_monitoring_mysql
-          - batch/db_monitoring
           receivers:
           - mysql/db_monitoring_mysql_inventory-mysql_queries
         logs/db_monitoring_mysql_storefront_catalog:
@@ -1199,7 +1196,6 @@ data:
           - resource/db_monitoring_mysql_storefront
           - transform/db_monitoring_mysql_catalog
           - transform/db_monitoring_mysql_storefront_catalog_interval
-          - batch/db_monitoring
           receivers:
           - sql_query/db_monitoring_mysql_storefront_details
           - sql_query/db_monitoring_mysql_storefront_schema
@@ -1211,7 +1207,6 @@ data:
           - filter/db_monitoring_mysql_storefront_own_queries
           - resource/db_monitoring_mysql_storefront
           - transform/db_monitoring_mysql
-          - batch/db_monitoring
           receivers:
           - mysql/db_monitoring_mysql_storefront_queries
         metrics:
@@ -1229,7 +1224,6 @@ data:
           - memory_limiter
           - resource/db_monitoring_mysql_inventory-mysql
           - transform/db_monitoring_mysql
-          - batch/db_monitoring
           receivers:
           - mysql/db_monitoring_mysql_inventory-mysql_metrics
           - sql_query/db_monitoring_mysql_inventory-mysql_health
@@ -1241,7 +1235,6 @@ data:
           - memory_limiter
           - resource/db_monitoring_mysql_storefront
           - transform/db_monitoring_mysql
-          - batch/db_monitoring
           receivers:
           - mysql/db_monitoring_mysql_storefront_metrics
           - sql_query/db_monitoring_mysql_storefront_health

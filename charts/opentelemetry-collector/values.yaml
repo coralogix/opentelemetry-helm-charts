@@ -750,6 +750,18 @@ presets:
     routingKey: "traceID"
     # DNS hostname that will resolve to all IP addresses of the target.
     hostname: ""
+    # Sending queue for the load-balancing exporter, before routing to backends.
+    sendingQueue:
+      enabled: true
+      numConsumers: 20
+      sizer: bytes
+      queueSize: 314572800  # 300 MiB
+      # Use batch: null to keep the queue without batching.
+      batch:
+        sizer: bytes
+        minSize: 1048576  # 1 MiB
+        maxSize: 2097152  # 2 MiB
+        flushTimeout: 250ms
     # Use Kubernetes service resolver instead of DNS when enabled.
     k8s:
       enabled: false
@@ -855,6 +867,18 @@ presets:
     #   tls:
     #     insecure: true
     tls: {}
+    # Sending queue for the OTLP exporter.
+    sendingQueue:
+      enabled: true
+      numConsumers: 10
+      sizer: bytes
+      queueSize: 209715200  # 200 MiB
+      # Use batch: null to keep the queue without batching.
+      batch:
+        sizer: bytes
+        minSize: 1048576  # 1 MiB
+        maxSize: 2097152  # 2 MiB
+        flushTimeout: 250ms
 
   # Configures grouping spans into transactions and enabling Coralogix transaction processor.
   transactions:
@@ -1358,7 +1382,7 @@ presets:
       blockProfileFraction: 0
       mutexProfileFraction: 0
 
-  # Configuration for the batch processor.
+  # Deprecated. Accepted for compatibility. When enabled, Helm prints migration instructions.
   batch:
     enabled: false
     sendBatchSize: 1024

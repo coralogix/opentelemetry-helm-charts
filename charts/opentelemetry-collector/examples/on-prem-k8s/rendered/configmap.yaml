@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.143.10
+    helm.sh/chart: opentelemetry-collector-0.143.11
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -322,7 +322,6 @@ data:
           - transform/entity-event
           - filter/workflow
           - resource/metadata
-          - batch
           receivers:
           - k8sobjects/resource_catalog
         metrics:
