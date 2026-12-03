@@ -109,16 +109,15 @@ check-examples:
 			else \
 				printf "Failed $${example}. run 'make generate-examples' to re-render the example with the latest $${example}/values.yaml\n"; \
 				printf '%s\n' "$$DIFF_OUT"; \
-				touch "$${TMP_DIRECTORY}/check-failed-$${chart_name}"; \
 				exit 1; \
 			fi; \
 			rm -rf "$${EXAMPLE_TMP}" \
 		); \
-		echo "All examples passed for chart: $${chart_name}"; \
-		if [ -f "$${TMP_DIRECTORY}/check-failed-$${chart_name}" ]; then \
-			rm -f "$${TMP_DIRECTORY}/check-failed-$${chart_name}"; \
+		if [ "$$?" -ne 0 ]; then \
+			printf "Chart $${chart_name}: examples FAILED\n"; \
 			exit 1; \
 		fi; \
+		echo "All examples passed for chart: $${chart_name}"; \
 	done
 
 .PHONY: update-operator-crds
