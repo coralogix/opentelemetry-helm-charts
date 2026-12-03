@@ -2,32 +2,29 @@ TMP_DIRECTORY = ./tmp
 CHARTS ?= opentelemetry-collector opentelemetry-operator opentelemetry-demo opentelemetry-ebpf opentelemetry-ebpf-instrumentation
 MAX_PARALLEL_EXAMPLES ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
-# Reusable parallel execution with ordered logging utility
+# Reusable parallel execution with ordered logging utility.
+# POSIX-portable: `wait -n` is unavailable in some /bin/sh builds (macOS bash 3.2, older dash),
+# so workers record their exit status in rc files and the macro polls for their completion.
 define run_parallel_with_logging
-	RUNNING_JOBS=0; \
 	FAILED=0; \
 	EXAMPLE_ORDER=""; \
-	mkdir -p $(TMP_DIRECTORY)/logs; \
+	RCDIR=$(TMP_DIRECTORY)/rc-$(2); \
+	mkdir -p $(TMP_DIRECTORY)/logs "$$RCDIR"; \
 	for example in $(1); do \
-		while [ $$RUNNING_JOBS -ge $(MAX_PARALLEL_EXAMPLES) ]; do \
-			if ! wait -n 2>/dev/null; then \
-				FAILED=1; \
-			fi; \
-			RUNNING_JOBS=$$(($$RUNNING_JOBS - 1)); \
-		done; \
 		EXAMPLE_ORDER="$${EXAMPLE_ORDER} $${example}"; \
 		{ \
 			LOG_FILE="$(TMP_DIRECTORY)/logs/$(2)-$${example}.log"; \
-			{ $(3); } > "$${LOG_FILE}" 2>&1; \
+			( $(3) ) > "$${LOG_FILE}" 2>&1; \
+			echo $$? > "$$RCDIR/$${example}.rc"; \
 		} & \
-		RUNNING_JOBS=$$(($$RUNNING_JOBS + 1)); \
+		while [ $$(jobs -r | wc -l) -ge $(MAX_PARALLEL_EXAMPLES) ]; do \
+			sleep 0.5; \
+		done; \
 	done; \
-	while [ $$RUNNING_JOBS -gt 0 ]; do \
-		if ! wait -n 2>/dev/null; then \
-			FAILED=1; \
-		fi; \
-		RUNNING_JOBS=$$(($$RUNNING_JOBS - 1)); \
+	for example in $${EXAMPLE_ORDER}; do \
+		while [ ! -f "$$RCDIR/$${example}.rc" ]; do sleep 0.2; done; \
 	done; \
+	wait; \
 	for example in $${EXAMPLE_ORDER}; do \
 		LOG_FILE="$(TMP_DIRECTORY)/logs/$(2)-$${example}.log"; \
 		if [ -f "$${LOG_FILE}" ]; then \
@@ -35,8 +32,12 @@ define run_parallel_with_logging
 			echo "--------------------------------"; \
 			rm -f "$${LOG_FILE}"; \
 		fi; \
+		if [ "$$(cat "$$RCDIR/$${example}.rc")" != "0" ]; then \
+			FAILED=1; \
+		fi; \
+		rm -f "$$RCDIR/$${example}.rc"; \
 	done; \
-	rm -rf $(TMP_DIRECTORY)/logs; \
+	rmdir "$$RCDIR" 2>/dev/null || true; \
 	test $$FAILED -eq 0
 endef
 
