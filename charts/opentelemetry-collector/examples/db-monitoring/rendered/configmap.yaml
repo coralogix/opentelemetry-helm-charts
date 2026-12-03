@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.143.13
+    helm.sh/chart: opentelemetry-collector-0.144.0
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -386,6 +386,14 @@ data:
           - set(attributes["db.collection.name"], attributes["relname"]) where attributes["relname"]
             != nil
           - delete_matching_keys(attributes, "^(datname|schemaname|relname)$")
+      transform/db_monitoring_postgresql_inventory_catalog_interval:
+        log_statements:
+        - context: log
+          statements:
+          - set(attributes["otel.entity.interval"], Milliseconds(Duration("5m"))) where
+            body == "db.instance"
+          - set(attributes["otel.entity.interval"], Milliseconds(Duration("5m"))) where
+            body == "db.schema" and attributes["db.namespace"] == "inventory"
       transform/db_monitoring_postgresql_orders_catalog_interval:
         log_statements:
         - context: log
@@ -643,7 +651,7 @@ data:
         endpoint: orders-db.databases.svc.cluster.local:5432
         events:
           db.server.query_sample:
-            enabled: false
+            enabled: true
           db.server.top_query:
             enabled: true
         password: ${env:ORDERS_DB_PASSWORD}
@@ -735,6 +743,43 @@ data:
             WHERE a.pid <> pg_backend_pid()
               AND (a.backend_type IN ('client backend', 'autovacuum worker') OR v.pid IS NOT NULL)
         username: inventory_monitor
+      sql_query/db_monitoring_postgresql_inventory_details:
+        additional_params:
+          sslmode: verify-full
+          sslrootcert: /etc/rds-certs/global-bundle.pem
+        collection_interval: 5m
+        database: inventory
+        db_auth: aws_iam_db_auth/us-east-1
+        driver: postgres
+        host: inventory.abcdefghijkl.us-east-1.rds.amazonaws.com
+        initial_delay: 30s
+        port: 5432
+        queries:
+        - logs:
+          - attribute_columns:
+            - db_version
+            - db_role
+            - db_start_time
+            - max_connections
+            - databases
+            - extensions
+            - replication_slots
+            - settings
+            body_column: state_kind
+          sql: |
+            SELECT 'db.instance' AS state_kind,
+                   current_setting('server_version') AS db_version,
+                   CASE WHEN pg_is_in_recovery() THEN 'replica' ELSE 'primary' END AS db_role,
+                   pg_postmaster_start_time()::text AS db_start_time,
+                   current_setting('max_connections') AS max_connections,
+                   (SELECT json_agg(datname ORDER BY datname) FROM pg_database WHERE datallowconn AND NOT datistemplate)::text AS databases,
+                   (SELECT json_agg(json_build_object('name', extname, 'version', extversion) ORDER BY extname) FROM pg_extension)::text AS extensions,
+                   COALESCE((SELECT json_agg(json_build_object('name', slot_name, 'type', slot_type, 'plugin', plugin, 'database', database) ORDER BY slot_name)
+                             FROM pg_replication_slots), '[]')::text AS replication_slots,
+                   (SELECT json_agg(json_build_object(
+                      'name', name, 'value', setting, 'unit', unit, 'source', source, 'default', boot_val,
+                      'pending_restart', pending_restart, 'context', context) ORDER BY name) FROM pg_settings)::text AS settings
+        username: inventory_monitor
       sql_query/db_monitoring_postgresql_inventory_health:
         additional_params:
           sslmode: verify-full
@@ -781,6 +826,68 @@ data:
             value_column: wal_bytes
           sql: SELECT COALESCE(sum(size), 0)::bigint AS wal_bytes, count(*) AS wal_files
             FROM pg_ls_waldir()
+        username: inventory_monitor
+      sql_query/db_monitoring_postgresql_inventory_schema_inventory:
+        additional_params:
+          sslmode: verify-full
+          sslrootcert: /etc/rds-certs/global-bundle.pem
+        collection_interval: 5m
+        database: inventory
+        db_auth: aws_iam_db_auth/us-east-1
+        driver: postgres
+        host: inventory.abcdefghijkl.us-east-1.rds.amazonaws.com
+        initial_delay: 30s
+        port: 5432
+        queries:
+        - logs:
+          - attribute_columns:
+            - datname
+            - database_count
+            - variant_count
+            - schema_hash
+            - schema_variants
+            body_column: state_kind
+          sql: |
+            WITH t AS (
+              SELECT c.oid, n.nspname AS schema, c.relname AS name, c.reloptions AS options,
+                     CASE c.relkind WHEN 'r' THEN 'table' WHEN 'p' THEN 'partitioned_table'
+                                    WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized_view' END AS kind
+              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.relkind IN ('r', 'p', 'v', 'm') AND NOT c.relispartition
+                AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+                AND NOT EXISTS (SELECT 1 FROM pg_depend dep WHERE dep.classid = 'pg_class'::regclass AND dep.objid = c.oid AND dep.deptype = 'e')
+              ORDER BY n.nspname, c.relname
+              LIMIT 301
+            ), tables AS (
+              SELECT json_build_object(
+                'schema', t.schema, 'name', t.name, 'kind', t.kind, 'options', t.options,
+                'columns', (SELECT json_agg(json_build_object('name', a.attname, 'type', format_type(a.atttypid, a.atttypmod),
+                                                              'nullable', NOT a.attnotnull, 'default', pg_get_expr(d.adbin, d.adrelid)) ORDER BY a.attnum)
+                            FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                            WHERE a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped),
+                'indexes', (SELECT json_agg(json_build_object('name', ic.relname, 'definition', pg_get_indexdef(i.indexrelid),
+                                                              'unique', i.indisunique, 'primary', i.indisprimary, 'valid', i.indisvalid) ORDER BY ic.relname)
+                            FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid WHERE i.indrelid = t.oid),
+                'constraints', (SELECT json_agg(json_build_object('name', co.conname, 'type', co.contype, 'definition', pg_get_constraintdef(co.oid)) ORDER BY co.conname)
+                                FROM pg_constraint co WHERE co.conrelid = t.oid AND co.contype IN ('p', 'f', 'u', 'c')),
+                'partitions', (SELECT count(*) FROM pg_inherits h WHERE h.inhparent = t.oid)
+              ) AS tbl
+              FROM (SELECT * FROM t ORDER BY schema, name LIMIT 300) t
+            ), snapshot AS (
+              SELECT (SELECT count(*) FROM t) > 300 AS truncated,
+                     count(*) AS table_count,
+                     COALESCE(json_agg(tbl ORDER BY tbl->>'schema', tbl->>'name'), '[]'::json) AS tables
+              FROM tables
+            )
+            SELECT 'db.schema' AS state_kind, current_database() AS datname,
+                   '1' AS database_count,
+                   CASE WHEN table_count = 0 THEN '0' ELSE '1' END AS variant_count,
+                   md5(tables::text) AS schema_hash,
+                   CASE WHEN table_count = 0 THEN '[]' ELSE json_build_array(json_build_object(
+                     'schema_hash', md5(tables::text),
+                     'databases', json_build_array(current_database()),
+                     'table_count', table_count, 'truncated', truncated, 'tables', tables))::text END AS schema_variants
+            FROM snapshot
         username: inventory_monitor
       sql_query/db_monitoring_postgresql_inventory_tables_inventory:
         additional_params:
@@ -1168,6 +1275,17 @@ data:
           - transform/db_monitoring_postgresql
           receivers:
           - sql_query/db_monitoring_postgresql_inventory_activity
+        logs/db_monitoring_postgresql_inventory_catalog:
+          exporters:
+          - coralogix/coralogix_db_monitoring_catalog
+          processors:
+          - memory_limiter
+          - resource/db_monitoring_postgresql_inventory
+          - transform/db_monitoring_catalog
+          - transform/db_monitoring_postgresql_inventory_catalog_interval
+          receivers:
+          - sql_query/db_monitoring_postgresql_inventory_details
+          - sql_query/db_monitoring_postgresql_inventory_schema_inventory
         logs/db_monitoring_postgresql_inventory_queries:
           exporters:
           - coralogix/coralogix_db_monitoring_queries

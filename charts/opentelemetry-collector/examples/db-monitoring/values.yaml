@@ -37,12 +37,6 @@ presets:
           k8s.cluster.name: production
           k8s.namespace.name: databases
           k8s.statefulset.name: orders-db
-        activitySnapshots:
-          enabled: true
-        topQueries:
-          enabled: true
-        catalog:
-          enabled: true
         receivers:
           schema:
             collectionInterval: 30m
@@ -67,12 +61,6 @@ presets:
           cloud.account.id: "123456789012"
           cloud.region: us-east-1
           aws.rds.db_instance_identifier: inventory
-        querySamples:
-          enabled: true
-        activitySnapshots:
-          enabled: true
-        topQueries:
-          enabled: true
         # RDS targets exclude the logical database rdsadmin by default.
         # This list replaces the default exclusions for this target.
         excludeUsers: [inventory_monitor, otel, rdsadmin, otel_catalog, schema_migrator]

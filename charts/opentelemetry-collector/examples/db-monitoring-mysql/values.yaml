@@ -40,12 +40,6 @@ presets:
           k8s.cluster.name: production
           k8s.namespace.name: databases
           k8s.statefulset.name: storefront-db
-        querySamples:
-          enabled: true
-        topQueries:
-          enabled: true
-        catalog:
-          enabled: true
         # Enable these paths when the Collector shares MySQL's log volume.
         # serverLogs:
         #   errorPaths: [/var/log/mysql/error.log.*.json]
@@ -69,12 +63,6 @@ presets:
           cloud.region: us-east-1
           aws.rds.db_instance_identifier: inventory-mysql
         excludeUsers: [otel, otel_catalog, rdsadmin, schema_migrator]
-        querySamples:
-          enabled: true
-        topQueries:
-          enabled: true
-        catalog:
-          enabled: true
 
 config:
   exporters:
