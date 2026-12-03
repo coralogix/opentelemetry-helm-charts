@@ -174,7 +174,12 @@
 {{- end }}
 {{- if $target.activitySnapshots.enabled }}
 {{- $receiver := printf "sql_query/%s_activity" $id }}
-{{- $_ := set $generated.receivers $receiver (mustMergeOverwrite (deepCopy $postgresql.receivers.activity) $sql $options.activitySnapshots) }}
+{{- $activity := mustMergeOverwrite (deepCopy $postgresql.receivers.activity) $sql $options.activitySnapshots }}
+{{- $interval := dig $receiver "collection_interval" $activity.collection_interval ($config.receivers | default dict) }}
+{{- $intervalLiteral := $interval | toString | replace "\\" "\\\\" | replace "'" "''" | squote }}
+{{- $query := first $activity.queries }}
+{{- $_ := set $query "sql" (tpl $query.sql (dict "activityInterval" $intervalLiteral)) }}
+{{- $_ := set $generated.receivers $receiver $activity }}
 {{- $prepare := "transform/db_monitoring_activity" }}
 {{- $redact := "redaction/db_monitoring_activity" }}
 {{- $clean := "transform/db_monitoring_activity_clean" }}

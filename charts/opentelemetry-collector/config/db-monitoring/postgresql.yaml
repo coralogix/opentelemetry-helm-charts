@@ -84,6 +84,15 @@ receivers:
         LEFT JOIN pg_stat_progress_vacuum v ON v.pid = a.pid
         WHERE a.pid <> pg_backend_pid()
           AND (a.backend_type IN ('client backend', 'autovacuum worker') OR v.pid IS NOT NULL)
+          AND (a.state IS DISTINCT FROM 'idle' OR a.state_change > now() - (
+            -- Convert the receiver's Go duration to a PostgreSQL interval.
+            SELECT COALESCE(sum(part[1]::double precision * CASE part[2]
+              WHEN 'h' THEN 3600 WHEN 'm' THEN 60 WHEN 's' THEN 1
+              WHEN 'ms' THEN 0.001 WHEN 'us' THEN 0.000001 WHEN 'ns' THEN 0.000000001
+            END), 0) * interval '1 second'
+            FROM regexp_matches(translate(E{{ .activityInterval }}, 'µμ', 'uu'),
+              '([0-9]+(?:[.][0-9]*)?|[.][0-9]+)(ns|us|ms|s|m|h)', 'g') AS duration(part)
+          ))
       logs:
       - body_column: body
         attribute_columns:
@@ -142,6 +151,18 @@ receivers:
       - metric_name: postgresql.wal.size
         value_column: wal_bytes
         unit: By
+    - sql: |
+        SELECT COALESCE(datname, '') AS "database", COALESCE(usename, '') AS "user",
+               COALESCE(state, 'unknown') AS state, count(*) AS connections
+        FROM pg_stat_activity
+        WHERE backend_type = 'client backend'
+        GROUP BY 1, 2, 3
+      metrics:
+      - metric_name: db.server.connection.count
+        value_column: connections
+        attribute_columns: [database, user, state]
+        unit: '{connection}'
+        description: Current open client connections grouped by database, user, and state.
   tables:
     driver: postgres
     queries:

@@ -31,7 +31,16 @@ class MySQLMonitoringTests(unittest.TestCase):
             f"sql_query/{prefix}_schema": "5m",
         }
         self.assertEqual({name: receivers[name]["collection_interval"] for name in expected}, expected)
-        self.assertEqual(receivers[f"mysql/{prefix}_metrics"]["endpoint"], "orders.example.com:3306")
+        native = receivers[f"mysql/{prefix}_metrics"]
+        self.assertEqual(native["endpoint"], "orders.example.com:3306")
+        self.assertTrue(native["metrics"]["mysql.connection.count"]["enabled"])
+        connection_metric, = [
+            metric
+            for query in receivers[f"sql_query/{prefix}_health"]["queries"]
+            for metric in query["metrics"]
+            if metric["metric_name"] == "db.server.connection.count"
+        ]
+        self.assertEqual(connection_metric["attribute_columns"], ["database", "user", "state"])
         self.assertEqual(receivers[f"sql_query/{prefix}_schema"]["password"], "${env:ORDERS_PASSWORD}")
         self.assertEqual(receivers[f"sql_query/{prefix}_schema"]["additional_params"]["tls"], "true")
         queries = receivers[f"mysql/{prefix}_queries"]

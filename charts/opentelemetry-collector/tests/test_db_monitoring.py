@@ -475,6 +475,66 @@ class DbMonitoringTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
+    def test_activity_snapshots_keep_recent_idle_transitions(self):
+        receiver = f"sql_query/{PREFIX}orders_activity"
+        configured = values(target(receivers={"activitySnapshots": {"collectionInterval": "10s"}}))
+        configured["config"] = {"receivers": {receiver: {"collection_interval": "1m500ms500ms"}}}
+        activity = render(configured)["receivers"][receiver]["queries"][0]["sql"]
+        fixture = """
+WITH pg_stat_activity AS (
+    SELECT pid, 'client backend' AS backend_type, 'postgres' AS datname, 'app' AS usename,
+           state, now() - age AS state_change, now() - interval '2 minutes' AS query_start,
+           'SELECT 1' AS query, NULL::text AS wait_event_type, NULL::text AS wait_event,
+           'test' AS application_name, NULL::inet AS client_addr, NULL::bigint AS query_id
+    FROM (VALUES
+        (100001, 'idle', interval '60.5 seconds'),
+        (100002, 'idle', interval '62 seconds'),
+        (100003, 'idle in transaction', interval '2 minutes'),
+        (100004, 'active', interval '2 minutes'),
+        (pg_backend_pid(), 'active', interval '0 seconds')
+    ) AS sessions(pid, state, age)
+)
+"""
+        result = subprocess.run(
+            ["psql", os.environ["DB_MONITORING_TEST_DSN"], "-X", "-At", "-v", "ON_ERROR_STOP=1", "-c",
+             f'{fixture} SELECT "postgresql.pid" FROM ({activity}) AS snapshot'],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertCountEqual(result.stdout.splitlines(), ["100001", "100003", "100004"])
+
+    @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
+    def test_connection_counts_group_client_backends_by_database_user_and_state(self):
+        config = render(values(target()))
+        health = config["receivers"][f"sql_query/{PREFIX}orders_health"]
+        (query, metric), = [
+            (query, metric)
+            for query in health["queries"]
+            for metric in query["metrics"]
+            if metric["metric_name"] == "db.server.connection.count"
+        ]
+        self.assertEqual(metric["attribute_columns"], ["database", "user", "state"])
+        fixture = """
+WITH pg_stat_activity(backend_type, datname, usename, state) AS (VALUES
+    ('client backend', 'orders', 'app', 'idle'),
+    ('client backend', 'orders', 'app', 'idle'),
+    ('client backend', 'orders', 'reporter', 'idle'),
+    ('client backend', 'billing', 'app', 'idle'),
+    ('client backend', 'orders', 'app', 'active'),
+    ('client backend', 'orders', 'app', 'idle in transaction'),
+    ('autovacuum worker', 'orders', 'app', 'idle')
+)
+"""
+        result = subprocess.run(
+            ["psql", os.environ["DB_MONITORING_TEST_DSN"], "-X", "-At", "-v", "ON_ERROR_STOP=1",
+             "-c", fixture + query["sql"]],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertCountEqual(result.stdout.splitlines(), [
+            "orders|app|idle|2", "orders|reporter|idle|1", "billing|app|idle|1",
+            "orders|app|active|1", "orders|app|idle in transaction|1",
+        ])
+
+    @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
     def test_queries_read_real_database_and_schema_hash_changes(self):
         def sql(statement):
             result = subprocess.run(["psql", os.environ["DB_MONITORING_TEST_DSN"], "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", statement],

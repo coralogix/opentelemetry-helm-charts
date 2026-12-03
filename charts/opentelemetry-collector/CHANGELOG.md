@@ -9,6 +9,8 @@
 - [Fix] Use one endpoint-derived ID for instance and schema catalog records on IAM-authenticated direct RDS and Aurora PostgreSQL endpoints. Fall back to the configured target ID for other endpoints.
 - [Feat] Default the cloud provider and platform for RDS and Aurora PostgreSQL targets.
 - [Feat] Identify the AWS engine on PostgreSQL instance catalog records. Use resource attributes as fallbacks for the discovered engine, instance ID, and region.
+- [Feat] Report client connections with `database`, `user`, and `state` labels in `db.server.connection.count` for PostgreSQL and MySQL.
+- [Change] Keep PostgreSQL idle session snapshots for one activity collection window after the session becomes idle.
 
 ### v0.143.13 / 2026-12-03
 

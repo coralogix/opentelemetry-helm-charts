@@ -175,6 +175,15 @@ their receiver's collection interval.
 Activity snapshots run independently of native query samples and top queries.
 They require PostgreSQL 14 or later and a monitoring role with access to session
 details, such as a role with `pg_monitor`.
+Activity snapshots include idle sessions whose state changed within the
+configured activity collection interval. The health receiver reports open
+client connections, including monitoring connections, in
+`db.server.connection.count`. Both engines label this gauge with
+`database`, `user`, and `state`. Sum the series with `state="idle"`
+for the idle total, or all series for the open total on an instance.
+For PostgreSQL, `database` is the connected database and `state` keeps
+PostgreSQL values such as `idle in transaction`. The `pg_monitor` role lets
+the receiver read session states for all users.
 Top queries and plans share a schedule. Set `topQueries.planCacheTTL` to change how
 long the receiver keeps a query plan in its cache. The default is `1h`.
 
@@ -306,7 +315,7 @@ for `AWSAuthenticationPlugin`, and give the Collector's AWS identity
 | Receiver setting | Collection | Default interval | Enabled by |
 | --- | --- | --- | --- |
 | `receivers.performance` | Native MySQL metrics | `60s` | `metrics.enabled` (on by default) |
-| `receivers.health` | Auto-increment usage, fragmentation, free space, binlog sizes | `60s` | `metrics.enabled` |
+| `receivers.health` | Connection counts, auto-increment usage, fragmentation, free space, binlog sizes | `60s` | `metrics.enabled` |
 | `receivers.tables` | InnoDB table analyze age | `5m` | `metrics.enabled` |
 | `receivers.querySamples` | Up to 20 native query samples | `60s` | `querySamples.enabled` |
 | `receivers.topQueries` | Up to 50 top queries from a 360-second lookback | `60s` | `topQueries.enabled` |
@@ -324,8 +333,13 @@ with a default TTL of `1h`.
 
 The MySQL account needs access to `performance_schema`, process status, and
 replica status for native collection. SQL health also needs access to
-`mysql.innodb_table_stats` and `SHOW BINARY LOGS`. Catalog collection reads
-`mysql.component`, `performance_schema`, and visible application schemas.
+`performance_schema.threads`, `mysql.innodb_table_stats`, and
+`SHOW BINARY LOGS`. Catalog collection reads `mysql.component`,
+`performance_schema`, and visible application schemas.
+For `db.server.connection.count`, `database` is the selected MySQL database.
+Foreground connections in `Sleep` have `state="idle"`. Other
+foreground connections have `state="active"` when the command is known.
+The native `mysql.connection.count` reports connection attempts.
 Estimated plans require privileges for the statements you want to explain.
 The preset uses the Collector receiver's MySQL permissions and does not create
 database accounts. See the [MySQL receiver prerequisites](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/receiver/mysqlreceiver/README.md).
