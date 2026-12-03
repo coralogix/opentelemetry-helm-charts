@@ -7,6 +7,8 @@
 - [Change] Enable query samples, top queries with estimated plans, and catalog snapshots by default for PostgreSQL and MySQL monitoring targets. Enable PostgreSQL activity snapshots by default. Server log collection stays opt-in.
 - [Feat] Discover the instance identifier and AWS region for IAM-authenticated RDS and Aurora PostgreSQL catalog snapshots.
 - [Fix] Use one endpoint-derived ID for instance and schema catalog records on IAM-authenticated direct RDS and Aurora PostgreSQL endpoints. Fall back to the configured target ID for other endpoints.
+- [Feat] Default the cloud provider and platform for RDS and Aurora PostgreSQL targets.
+- [Feat] Identify the AWS engine on PostgreSQL instance catalog records. Use resource attributes as fallbacks for the discovered engine, instance ID, and region.
 
 ### v0.143.13 / 2026-12-03
 

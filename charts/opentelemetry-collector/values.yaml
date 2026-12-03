@@ -224,6 +224,7 @@ presets:
     #     k8s.cluster.name: production
     #     k8s.namespace.name: databases
     #     k8s.statefulset.name: orders-db
+    #     # cx.aws.rds.engine: postgres  # Catalog fallback for standard RDS.
     #   metrics: {enabled: true}         # Includes health and per-database table metrics.
     #   querySamples: {enabled: true}
     #   activitySnapshots: {enabled: true}

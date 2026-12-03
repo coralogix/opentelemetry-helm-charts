@@ -278,6 +278,25 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertNotIn("exclude_databases", receivers[f"postgresql/{PREFIX}inventory_queries"])
         self.assertIn(f"sql_query/{PREFIX}inventory_schema_rdsadmin", receivers)
 
+    def test_rds_targets_default_cloud_attributes(self):
+        defaults = {"cloud.provider": "aws", "cloud.platform": "aws_rds"}
+        overridden = {"cloud.provider": "custom-provider", "cloud.platform": "custom-platform",
+                      "cloud.account.id": "987654321098"}
+        iam = {"aws_iam": {"region": "eu-west-1"}}
+        cases = [
+            (target("iam", auth=iam), defaults),
+            (dict(target("endpoint"), host="ORDERS.123456789012.EU-WEST-1.RDS.AMAZONAWS.COM."), defaults),
+            (target("override", auth=iam, resourceAttributes=overridden), overridden),
+            (target("self-hosted"), {}),
+        ]
+        config = render(values(*(item for item, _ in cases)))
+        keys = {*defaults, "cloud.account.id"}
+        for item, expected in cases:
+            with self.subTest(target=item["name"]):
+                processor = config["processors"][f"resource/{PREFIX}{item['name']}"]
+                attributes = {entry["key"]: entry["value"] for entry in processor["attributes"] if entry["key"] in keys}
+                self.assertEqual(attributes, expected)
+
     def test_aws_catalog_lookup_only_runs_with_iam_auth(self):
         iam = target("iam", auth={"aws_iam": {"region": "us-east-1"}})
         iam["host"] = "inventory.cluster-abcdefghijkl.eu-west-1.rds.amazonaws.com"
@@ -520,6 +539,40 @@ class DbMonitoringTests(unittest.TestCase):
                     {"db.schema.instance.id": expected_id, "db.namespace": "orders"},
                     {"db.schema.instance.id": expected_id, "db.namespace": "billing"},
                 ])
+
+    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
+    def test_catalog_uses_resource_attributes_as_fallbacks(self):
+        fallbacks = {"cx.aws.rds.engine": "postgres", "cloud.region": "eu-west-1",
+                     "aws.rds.db_instance_identifier": "configured-instance"}
+        item = target(
+            auth={"aws_iam": {"region": "eu-west-1"}},
+            resourceAttributes={**fallbacks, "cloud.account.id": "123456789012"},
+        )
+        config = render(values(item))
+        pipeline = config["service"]["pipelines"][f"logs/{PREFIX}orders_catalog"]
+        instance = {"kind": "db.instance", "databases": "[]", "extensions": "[]", "replication_slots": "[]", "settings": "[]"}
+        records = collect_logs(config, pipeline, [
+            {**instance, "scenario": "discovered", "rds_engine": "aurora-postgresql", "rds_region": "eu-north-1",
+             "rds_instance_identifier": "connected-instance"},
+            {**instance, "scenario": "fallback", "rds_engine": "", "rds_region": "", "rds_instance_identifier": ""},
+            {"kind": "db.schema", "scenario": "schema", "datname": "postgres", "schema_variants": "[]"},
+        ], [
+            {"type": "json_parser", "parse_to": "attributes"},
+            {"type": "move", "from": "attributes.kind", "to": "body"},
+        ])
+        expected = {
+            "discovered": {"cx.aws.rds.engine": "aurora-postgresql", "cloud.region": "eu-north-1",
+                           "aws.rds.db_instance_identifier": "connected-instance"},
+            "fallback": fallbacks,
+            "schema": fallbacks,
+        }
+        actual = {}
+        for record in records:
+            attrs = {entry["key"]: entry["value"] for entry in record["attributes"]}
+            self.assertEqual(attrs["cloud.account.id"]["stringValue"], "123456789012")
+            self.assertTrue({"rds_engine", "rds_region", "rds_instance_identifier"}.isdisjoint(attrs))
+            actual[attrs["scenario"]["stringValue"]] = {key: attrs[key]["stringValue"] for key in fallbacks}
+        self.assertEqual(actual, expected)
 
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
     def test_catalog_events_report_their_receiver_interval(self):

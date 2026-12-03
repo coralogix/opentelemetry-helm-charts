@@ -28,7 +28,11 @@
 {{- continue }}
 {{- end }}
 {{- $resourceAttributes := $target.resourceAttributes | default dict }}
-{{- $rds := or $target.rdsLogs.enabled (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch "\\.rds\\.amazonaws\\.com(\\.cn)?\\.?$" $target.host) }}
+{{- $endpoint := trimSuffix "." (lower $target.host) }}
+{{- $rds := or $target.rdsLogs.enabled (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
+{{- if $rds }}
+{{- $resourceAttributes = mustMergeOverwrite (dict "cloud.provider" "aws" "cloud.platform" "aws_rds") $resourceAttributes }}
+{{- end }}
 {{- $intervals := dict }}
 {{- $interval := $target.collectionInterval | default "60s" }}
 {{- if $target.metrics.enabled }}
@@ -206,7 +210,6 @@
 {{- $detailsConfig := deepCopy $postgresql.receivers.details }}
 {{- $query := first $detailsConfig.queries }}
 {{- $lookup := dict "awsIAM" (hasKey $target.auth "aws_iam") "endpointInstance" "" "endpointRegion" "" }}
-{{- $endpoint := trimSuffix "." (lower $target.host) }}
 {{- if and $lookup.awsIAM (regexMatch `^[a-z0-9-]+\.[a-z0-9-]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
 {{- $labels := splitList "." $endpoint }}
 {{- $_ := set $lookup "endpointRegion" (index $labels 2) }}

@@ -200,13 +200,19 @@ receivers:
                 AND pg_catalog.has_schema_privilege(p.pronamespace, 'USAGE')
                 AND pg_catalog.has_function_privilege(p.oid, 'EXECUTE')
             ) THEN 'SELECT rds_tools.db_instance_identifier() AS instance_id, NULL::text AS region'
-          END AS sql
+          END AS sql,
+          CASE
+            WHEN pg_catalog.to_regprocedure('pg_catalog.aurora_version()') IS NOT NULL
+              OR pg_catalog.to_regprocedure('pg_catalog.aurora_db_instance_identifier()') IS NOT NULL
+            THEN 'aurora-postgresql'
+            WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'rds_tools') THEN 'postgres'
+          END AS engine
         ), aws_identity AS (
           SELECT CASE WHEN sql IS NOT NULL THEN (
             SELECT to_jsonb(identity)
             FROM XMLTABLE('/row' PASSING pg_catalog.query_to_xml(sql, false, true, '')
               COLUMNS instance_id text PATH 'instance_id', region text PATH 'region') AS identity
-          ) END AS metadata
+          ) END AS metadata, engine
           FROM aws_lookup
         )
         {{- end }}
@@ -216,9 +222,11 @@ receivers:
                {{- if .awsIAM }}
                COALESCE(NULLIF(metadata->>'instance_id', ''), {{ .endpointInstance | squote }}) AS rds_instance_identifier,
                COALESCE(NULLIF(metadata->>'region', ''), {{ .endpointRegion | squote }}) AS rds_region,
+               COALESCE(engine, '') AS rds_engine,
                {{- else }}
                '' AS rds_instance_identifier,
                '' AS rds_region,
+               '' AS rds_engine,
                {{- end }}
                pg_postmaster_start_time()::text AS db_start_time,
                current_setting('max_connections') AS max_connections,
@@ -239,6 +247,7 @@ receivers:
         - db_role
         - rds_instance_identifier
         - rds_region
+        - rds_engine
         - db_start_time
         - max_connections
         - databases
@@ -445,8 +454,9 @@ processors:
       - 'set(attributes["otel.entity.id"], {"db.schema.instance.id": resource.attributes["cx.db.instance.id"], "db.namespace": attributes["db.namespace"]}) where body == "db.schema"'
       - set(attributes["db.system.version"], attributes["db_version"]) where body == "db.instance"
       - set(attributes["db.role"], attributes["db_role"]) where body == "db.instance"
-      - set(attributes["aws.rds.db_instance_identifier"], attributes["rds_instance_identifier"]) where body == "db.instance" and attributes["aws.rds.db_instance_identifier"] == nil and attributes["rds_instance_identifier"] != nil and attributes["rds_instance_identifier"] != ""
-      - set(attributes["cloud.region"], attributes["rds_region"]) where body == "db.instance" and attributes["cloud.region"] == nil and attributes["rds_region"] != nil and attributes["rds_region"] != ""
+      - set(attributes["aws.rds.db_instance_identifier"], attributes["rds_instance_identifier"]) where body == "db.instance" and attributes["rds_instance_identifier"] != nil and attributes["rds_instance_identifier"] != ""
+      - set(attributes["cloud.region"], attributes["rds_region"]) where body == "db.instance" and attributes["rds_region"] != nil and attributes["rds_region"] != ""
+      - set(attributes["cx.aws.rds.engine"], attributes["rds_engine"]) where body == "db.instance" and attributes["rds_engine"] != nil and attributes["rds_engine"] != ""
       - set(attributes["db.start_time"], attributes["db_start_time"]) where body == "db.instance"
       - set(attributes["db.max_connections"], attributes["max_connections"]) where body == "db.instance"
       - set(attributes["db.databases"], ParseJSON(attributes["databases"])) where body == "db.instance"
@@ -457,4 +467,4 @@ processors:
       - set(attributes["db.schema.variant_count"], attributes["variant_count"]) where body == "db.schema"
       - set(attributes["db.schema.hash"], attributes["schema_hash"]) where body == "db.schema"
       - set(attributes["db.schema.variants"], ParseJSON(attributes["schema_variants"])) where body == "db.schema"
-      - delete_matching_keys(attributes, "^(datname|db_version|db_role|rds_instance_identifier|rds_region|db_start_time|max_connections|databases|extensions|replication_slots|settings|database_count|variant_count|schema_hash|schema_variants)$")
+      - delete_matching_keys(attributes, "^(datname|db_version|db_role|rds_instance_identifier|rds_region|rds_engine|db_start_time|max_connections|databases|extensions|replication_slots|settings|database_count|variant_count|schema_hash|schema_variants)$")

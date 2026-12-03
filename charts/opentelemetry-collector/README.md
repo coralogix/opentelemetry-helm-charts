@@ -184,22 +184,28 @@ the target use that login. Set the password under `auth.password`.
 For RDS or Aurora, set the database user in `username` and the AWS region in `auth.aws_iam.region`.
 Use the RDS endpoint and TLS. Configure the collector workload's IAM identity for
 `rds-db:connect` and grant the database user `rds_iam`.
-To link with the RDS integration, include the AWS account and platform in
-`resourceAttributes`. For IAM-authenticated direct RDS or Aurora instance
-endpoints, the catalog uses the instance identifier from the hostname in both
-`db.instance.id` and the schema records' `db.schema.instance.id`. For other
-targets, including cluster and proxy endpoints, both catalog IDs use `instanceId`.
-For `auth.aws_iam` targets, the catalog fills in `aws.rds.db_instance_identifier`
-from `aurora_db_instance_identifier()` or `rds_tools.db_instance_identifier()`.
-The RDS function requires the `rds_tools` extension version 1.2 or later and
-permission to call it. If the lookup is unavailable, an AWS instance endpoint
-can supply the identifier.
 
-The catalog sets `cloud.region` from Aurora when the replication data gives one
-region for the connected instance. It falls back to the region in a regional AWS
-endpoint. For targets where the lookup cannot identify the instance or region,
-provide `aws.rds.db_instance_identifier` or `cloud.region` in
-`resourceAttributes`. Explicit attributes take precedence.
+The preset defaults `cloud.provider` to `aws` and `cloud.platform` to `aws_rds`
+for detected RDS or Aurora targets. Both engines use `db.system.name: postgresql`.
+Supply the database's `cloud.account.id` through `resourceAttributes`.
+
+For `auth.aws_iam` targets, the catalog derives the following values.
+
+- **Catalog IDs.** Direct RDS and Aurora instance endpoints supply the ID for both
+  `db.instance.id` and `db.schema.instance.id`. Other targets, including cluster
+  and proxy endpoints, use `instanceId` for both fields.
+- **AWS instance ID.** `aws.rds.db_instance_identifier` comes from
+  `aurora_db_instance_identifier()` or `rds_tools.db_instance_identifier()`. On
+  standard RDS, the lookup needs `rds_tools` 1.2 or later and permission to call
+  the function. A direct AWS instance endpoint supplies the fallback ID.
+- **AWS engine.** `cx.aws.rds.engine` is `aurora-postgresql` when the database
+  exposes an Aurora-only function. If the catalog finds `rds_tools` and no
+  Aurora function, it uses `postgres`.
+- **Region.** `cloud.region` comes from Aurora replication data when it gives one
+  region for the connected instance. A regional AWS endpoint supplies the fallback.
+
+On `db.instance`, the catalog uses the discovered AWS instance ID, engine, and
+region when available. Put fallback values in the target's `resourceAttributes`.
 
 ```yaml
 # Settings on a PostgreSQL target
@@ -207,6 +213,9 @@ username: otel
 auth:
   aws_iam:
     region: us-east-1
+resourceAttributes:
+  cx.aws.rds.engine: postgres
+  cloud.region: us-east-1
 ```
 
 See the [AWS IAM database auth extension](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/extension/dbauth/awsiamdbauthextension/README.md).
