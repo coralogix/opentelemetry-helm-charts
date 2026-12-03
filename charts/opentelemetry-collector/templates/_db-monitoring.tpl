@@ -178,7 +178,7 @@
 {{- $interval := dig $receiver "collection_interval" $activity.collection_interval ($config.receivers | default dict) }}
 {{- $intervalLiteral := $interval | toString | replace "\\" "\\\\" | replace "'" "''" | squote }}
 {{- $query := first $activity.queries }}
-{{- $_ := set $query "sql" (tpl $query.sql (dict "activityInterval" $intervalLiteral)) }}
+{{- $_ := set $query "sql" (tpl $query.sql (dict "Template" $root.Template "activityInterval" $intervalLiteral)) }}
 {{- $_ := set $generated.receivers $receiver $activity }}
 {{- $prepare := "transform/db_monitoring_activity" }}
 {{- $redact := "redaction/db_monitoring_activity" }}
@@ -215,7 +215,7 @@
 {{- $detailsConfig := deepCopy $postgresql.receivers.details }}
 {{- $query := first $detailsConfig.queries }}
 {{- $lookup := include "opentelemetry-collector.dbMonitoringAwsCatalogLookup" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
-{{- $_ := set $query "sql" (tpl $query.sql $lookup | trimPrefix "\n") }}
+{{- $_ := set $query "sql" (tpl $query.sql (merge (dict "Template" $root.Template) $lookup) | trimPrefix "\n") }}
 {{- $_ := set $generated.receivers $details (mustMergeOverwrite $detailsConfig $sql $options.details) }}
 {{- $receivers := list $details }}
 {{- $receiverOverrides := $config.receivers | default dict }}

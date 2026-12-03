@@ -150,7 +150,7 @@
 {{- $receiverConfig := deepCopy (get $mysql.receivers $kind) }}
 {{- if eq $kind "details" }}
 {{- $query := first $receiverConfig.queries }}
-{{- $_ := set $query "sql" (tpl $query.sql $lookup | trimPrefix "\n") }}
+{{- $_ := set $query "sql" (tpl $query.sql (merge (dict "Template" $.root.Template) $lookup) | trimPrefix "\n") }}
 {{- end }}
 {{- $_ := set $generated.receivers $receiver (mustMergeOverwrite $receiverConfig $sql $timing) }}
 {{- $receivers = append $receivers $receiver }}
