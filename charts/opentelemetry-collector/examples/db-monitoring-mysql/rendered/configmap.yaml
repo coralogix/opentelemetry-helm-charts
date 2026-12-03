@@ -768,6 +768,24 @@ data:
             unit: By
             value_column: File_size
           sql: SHOW BINARY LOGS
+        - metrics:
+          - attribute_columns:
+            - database
+            - user
+            - state
+            description: Current open client connections grouped by database, user, and
+              state.
+            metric_name: db.server.connection.count
+            unit: '{connection}'
+            value_column: connections
+          sql: |
+            SELECT COALESCE(PROCESSLIST_DB, '') AS `database`, COALESCE(PROCESSLIST_USER, '') AS `user`,
+                   CASE WHEN PROCESSLIST_COMMAND = 'Sleep' THEN 'idle'
+                        WHEN PROCESSLIST_COMMAND IS NULL THEN 'unknown' ELSE 'active' END AS state,
+                   COUNT(*) AS connections
+            FROM performance_schema.threads
+            WHERE TYPE = 'FOREGROUND'
+            GROUP BY 1, 2, 3
         username: otel_catalog
       sql_query/db_monitoring_mysql_inventory-mysql_schema:
         additional_params:
@@ -1019,6 +1037,24 @@ data:
             unit: By
             value_column: File_size
           sql: SHOW BINARY LOGS
+        - metrics:
+          - attribute_columns:
+            - database
+            - user
+            - state
+            description: Current open client connections grouped by database, user, and
+              state.
+            metric_name: db.server.connection.count
+            unit: '{connection}'
+            value_column: connections
+          sql: |
+            SELECT COALESCE(PROCESSLIST_DB, '') AS `database`, COALESCE(PROCESSLIST_USER, '') AS `user`,
+                   CASE WHEN PROCESSLIST_COMMAND = 'Sleep' THEN 'idle'
+                        WHEN PROCESSLIST_COMMAND IS NULL THEN 'unknown' ELSE 'active' END AS state,
+                   COUNT(*) AS connections
+            FROM performance_schema.threads
+            WHERE TYPE = 'FOREGROUND'
+            GROUP BY 1, 2, 3
         username: otel
       sql_query/db_monitoring_mysql_storefront_schema:
         additional_params:
