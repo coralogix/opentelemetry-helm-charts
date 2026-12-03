@@ -57,8 +57,7 @@ presets:
         resourceAttributes:
           deployment.environment.name: production
           cx.aws.rds.engine: postgres # Catalog fallback for this RDS target.
-        # RDS targets exclude the logical database rdsadmin by default.
-        # This list replaces the default exclusions for this target.
+        # This list replaces the query user exclusions for this target.
         excludeUsers: [inventory_monitor, otel, rdsadmin, otel_catalog, schema_migrator]
 
 config:

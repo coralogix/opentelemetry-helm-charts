@@ -186,6 +186,8 @@ presets:
     #   # serverLogs:
     #   #   errorPaths: [/var/log/mysql/error.log.*.json]
     #   #   slowPaths: [/var/log/mysql/slow.log]
+    #   #   pollInterval: 200ms
+    #   #   startAt: beginning
     postgresql: []
     # - name: orders
     #   host: orders-db.example.com

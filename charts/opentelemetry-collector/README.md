@@ -34,7 +34,7 @@ Starting with `0.144.0`, DB monitoring targets also collect query samples, top
 queries, catalog snapshots, and PostgreSQL activity snapshots by default. To
 keep a metrics-only target, set `querySamples.enabled`, `topQueries.enabled`,
 and `catalog.enabled` to `false` on that target. For PostgreSQL, also set
-`activitySnapshots.enabled: false`.
+`activitySnapshots.enabled: false`. Leave server log collection disabled.
 
 ## Security Considerations
 
@@ -158,11 +158,11 @@ Configure schedules under `receivers` on each PostgreSQL target.
 | Receiver setting | Collection | Default interval | Enabled by |
 | --- | --- | --- | --- |
 | `receivers.performance` | Native PostgreSQL metrics | `60s` | `metrics.enabled` (on by default) |
-| `receivers.health` | Database health metrics | `60s` | `metrics.enabled` |
+| `receivers.health` | Connection counts and database health metrics | `60s` | `metrics.enabled` |
 | `receivers.tables` | Table metrics in each selected database | `5m` | `metrics.enabled` |
-| `receivers.querySamples` | Native active query samples (up to 20 per run) | `60s` | `querySamples.enabled` |
+| `receivers.querySamples` | Native query samples (up to 20 per run) | `60s` | `querySamples.enabled` |
 | `receivers.activitySnapshots` | Session snapshots from `pg_stat_activity` | `10s` | `activitySnapshots.enabled` |
-| `receivers.topQueries` | Up to 200 top queries per run, with estimated plans | `60s` | `topQueries.enabled` |
+| `receivers.topQueries` | Up to 200 top queries and 10 new EXPLAIN attempts per run | `60s` | `topQueries.enabled` |
 | `receivers.details` | Instance settings snapshot | `5m` | `catalog.enabled` |
 | `receivers.schema` | Schema snapshot in each selected database | `5m` | `catalog.enabled` |
 
@@ -173,8 +173,8 @@ The instance snapshot starts after `30s` by default. Schema snapshots start afte
 `3m` for self-hosted PostgreSQL and `30s` for RDS or Aurora. Catalog events report
 their receiver's collection interval.
 Activity snapshots run independently of native query samples and top queries.
-They require PostgreSQL 14 or later and a monitoring role with access to session
-details, such as a role with `pg_monitor`.
+Activity snapshots and native query samples require PostgreSQL 14 or later
+and access to session details, which `pg_monitor` provides.
 Activity snapshots include idle sessions whose state changed within the
 configured activity collection interval. The health receiver reports open
 client connections, including monitoring connections, in
@@ -184,8 +184,9 @@ for the idle total, or all series for the open total on an instance.
 For PostgreSQL, `database` is the connected database and `state` keeps
 PostgreSQL values such as `idle in transaction`. The `pg_monitor` role lets
 the receiver read session states for all users.
-Top queries and plans share a schedule. Set `topQueries.planCacheTTL` to change how
-long the receiver keeps a query plan in its cache. The default is `1h`.
+Top queries can carry estimated plans inline in `postgresql.query_plan`.
+Set `topQueries.planCacheTTL` to change how long the receiver keeps a query
+plan in its cache. The default is `1h`.
 
 Each target requires a `username` and one method under `auth`. All receivers for
 the target use that login. Set the password under `auth.password`.
@@ -195,7 +196,7 @@ Use the RDS endpoint and TLS. Configure the collector workload's IAM identity fo
 `rds-db:connect` and grant the database user `rds_iam`.
 
 The preset defaults `cloud.provider` to `aws` and `cloud.platform` to `aws_rds`
-for detected RDS or Aurora targets. Both engines use `db.system.name: postgresql`.
+for detected RDS or Aurora PostgreSQL targets.
 Supply the database's `cloud.account.id` through `resourceAttributes`.
 
 For `auth.aws_iam` targets, the catalog derives the following values.
@@ -233,11 +234,13 @@ The monitoring role needs `CONNECT` on each selected database and `pg_monitor`.
 The WAL size metric also needs `EXECUTE` on `pg_catalog.pg_ls_waldir()`.
 The database administrator must grant these permissions. The chart does not change the database.
 Top query collection needs `pg_stat_statements` loaded on the server and created in
-`connectDatabase`. See the [PostgreSQL receiver prerequisites](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.164.0/receiver/postgresqlreceiver/README.md).
+`connectDatabase`. See the [PostgreSQL receiver prerequisites](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/receiver/postgresqlreceiver/README.md).
 Query plans also need permission to access the referenced tables.
-By default, query events exclude the target login user, `otel`,
-`rdsadmin`, and `otel_catalog`. Set `excludeUsers` on the target to replace the
-list. Use `excludeUsers: []` to disable user filtering.
+By default, the preset filters out query events, activity snapshots, and RDS
+plan logs for the target login, `otel`, `rdsadmin`, and `otel_catalog`.
+Set `excludeUsers` on the target to replace the list. Use `excludeUsers: []`
+to disable user filtering. The filter runs after collection, so those users
+can still count toward the receiver's query and EXPLAIN limits.
 Set `excludeDatabases` to exclude logical databases from native metrics, top
 queries, native samples, and per-database table and schema receivers. The default
 excludes `rdsadmin` for targets with an RDS endpoint, IAM database auth, RDS log
@@ -306,7 +309,10 @@ authentication to give SQL collection its own login.
 TLS verifies the host and certificate by default. For a private CA or RDS CA,
 set `tls.ca_file` for the native receiver and add the CA to the Collector's
 system trust store for the SQL receiver. The example mounts the RDS CA and sets
-`SSL_CERT_FILE`. Set `tls.insecure: true` for a self-hosted database without TLS.
+`SSL_CERT_FILE`. Before deploying the example, create the `rds-ca-bundle`
+ConfigMap in the Collector namespace with the CA bundle in its
+`global-bundle.pem` key. Set `tls.insecure: true` for a self-hosted database
+without TLS.
 For IAM, enable IAM authentication on the database, configure the MySQL user
 for `AWSAuthenticationPlugin`, and give the Collector's AWS identity
 `rds-db:connect`.
@@ -315,14 +321,17 @@ The preset defaults `cloud.provider` to `aws` and `cloud.platform` to
 `aws_rds` for detected RDS or Aurora targets. Supply `cloud.account.id`
 through `resourceAttributes`.
 
-For `auth.aws_iam` targets, the catalog reads the connected Aurora MySQL
-instance ID from `aurora_server_id`. It can also read the instance ID from a
-direct RDS or Aurora endpoint and the region from a regional AWS endpoint.
+For `auth.aws_iam` targets, the `db.instance` record uses
+`aurora_server_id` for `aws.rds.db_instance_identifier` when available.
+A direct RDS or Aurora endpoint supplies the fallback ID. A regional AWS
+endpoint supplies `cloud.region`.
 It sets `cx.aws.rds.engine` to `aurora-mysql` when it detects Aurora and
 to `mysql` for other recognized RDS endpoints. You can supply fallbacks for
 the instance ID, engine, and region through `resourceAttributes`.
-Instance and schema catalog records share the direct endpoint ID.
-Cluster, proxy, and custom endpoints use `instanceId` to link both records.
+For these IAM targets, direct instance endpoints supply the ID that links
+`db.instance` and `db.schema`. Cluster, proxy, and custom endpoints use
+`instanceId` for that link, as do password-authenticated targets. MySQL emits
+one schema snapshot per target covering the databases visible to the SQL login.
 
 | Receiver setting | Collection | Default interval | Enabled by |
 | --- | --- | --- | --- |
@@ -339,9 +348,9 @@ catalog receivers start after `30s` and report their configured intervals in
 catalog events. A target's `collectionInterval` overrides the defaults for
 performance, health, tables, and samples. Per-receiver values take precedence.
 Set `topQueries.planEvents: true` to emit estimated plans as separate
-`db.server.query_plan` events. The native receiver can attach plans inline
-when this setting is off. Plans use the same receiver schedule and a cache
-with a default TTL of `1h`.
+`db.server.query_plan` events. By default, the receiver attaches available
+plans inline in `mysql.query_plan`. Set `topQueries.planCacheTTL` to change the
+cache TTL. The default is `1h`.
 
 The MySQL account needs access to `performance_schema`, process status, and
 replica status for native collection. SQL health also needs access to
@@ -357,15 +366,16 @@ The preset uses the Collector receiver's MySQL permissions and does not create
 database accounts. See the [MySQL receiver prerequisites](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/receiver/mysqlreceiver/README.md).
 
 Set `excludeUsers` to replace the login exclusions. The default excludes both
-configured logins, `otel`, `otel_catalog`, and `rdsadmin`. The preset also
-filters MySQL monitoring statements by SQL text. It sends Coralogix metrics to
+configured logins, `otel`, `otel_catalog`, and `rdsadmin`. The preset filters
+events after collection. With `excludeUsers: []`, it still filters
+`information_schema` queries and known monitoring statements. It sends Coralogix metrics to
 `mysql`, query events to `mysql-slow-queries`, and catalog events to
 `resource/catalog`.
 
 For self-hosted MySQL, mount the log directory read-only and set
 `serverLogs.errorPaths` for JSON error logs or `serverLogs.slowPaths` for
-`FILE` slow query logs. You can configure the file `pollInterval` and `startAt`.
-The default reads existing records from the beginning. The preset redacts
+`FILE` slow query logs. Under `serverLogs`, `pollInterval` defaults to `200ms`
+and `startAt` defaults to `beginning`. The preset redacts
 slow-query text and sends server logs to `mysql-logs`. See the MySQL guides for
 [JSON error logs](https://dev.mysql.com/doc/refman/8.4/en/error-log-json.html)
 and [slow query logs](https://dev.mysql.com/doc/refman/8.4/en/slow-query-log.html).
