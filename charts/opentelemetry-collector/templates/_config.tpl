@@ -980,14 +980,16 @@ processors:
     profiles:
       profile:
         {{- range $key, $value := $annotations }}
-        {{- /* escape embedded double quotes so the values stay valid inside OTTL string literals */}}
-        {{- $scopeName := $filter.scopeName | replace "\"" "\\\"" }}
-        {{- $attribute := printf "k8s.annotation.%s" $key | replace "\"" "\\\"" }}
-        {{- $escapedValue := $value | replace "\"" "\\\"" }}
+        {{- /* Two escaping layers: the OTTL string literal (double-quoted; escape backslash
+               then double quote) inside a YAML single-quoted scalar (which only escapes
+               single quotes, so the OTTL-level backslashes survive verbatim). */}}
+        {{- $scopeName := $filter.scopeName | replace "\\" "\\\\" | replace "\"" "\\\"" }}
+        {{- $attribute := printf "k8s.annotation.%s" $key | replace "\\" "\\\\" | replace "\"" "\\\"" }}
+        {{- $escapedValue := $value | replace "\\" "\\\\" | replace "\"" "\\\"" }}
         {{- if eq $filter.mode "include" }}
-        - "instrumentation_scope.name == \"{{ $scopeName }}\" and resource.attributes[\"{{ $attribute }}\"] != \"{{ $escapedValue }}\""
+        - 'instrumentation_scope.name == "{{ $scopeName }}" and resource.attributes["{{ $attribute }}"] != "{{ $escapedValue }}"'
         {{- else }}
-        - "instrumentation_scope.name == {{ $filter.scopeName }} and resource.attributes[{{ $attribute }}] == {{ $escapedValue }}"
+        - 'instrumentation_scope.name == "{{ $scopeName }}" and resource.attributes["{{ $attribute }}"] == "{{ $escapedValue }}"'
         {{- end }}
         {{- end }}
 {{- end }}
