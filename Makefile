@@ -99,10 +99,12 @@ check-examples:
 			done; \
 			find "$${EXAMPLE_TMP}/$${chart_name}/templates" -type f \( -name '*.yaml' -o -name '*.yml' \) -exec sed -i.bak -e :a -e '/^[[:space:]]*$$/{$$d;N;ba' -e '}' {} +; \
 			find "$${EXAMPLE_TMP}/$${chart_name}/templates" -type f \( -name '*.yaml.bak' -o -name '*.yml.bak' \) -exec rm -f {} +; \
-			if diff -r "$${EXAMPLES_DIR}/$${example}/rendered" "$${EXAMPLE_TMP}/$${chart_name}/templates" > /dev/null 2>&1; then \
+			DIFF_OUT=$$(diff -r "$${EXAMPLES_DIR}/$${example}/rendered" "$${EXAMPLE_TMP}/$${chart_name}/templates" 2>&1 | head -20); \
+			if [ -z "$$DIFF_OUT" ]; then \
 				printf "Passed $${example}\n"; \
 			else \
 				printf "Failed $${example}. run 'make generate-examples' to re-render the example with the latest $${example}/values.yaml\n"; \
+				printf '%s\n' "$$DIFF_OUT"; \
 				touch ./tmp/check-failed-$${chart_name}; \
 				exit 1; \
 			fi; \
