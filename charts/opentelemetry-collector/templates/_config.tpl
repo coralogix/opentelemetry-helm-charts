@@ -920,6 +920,13 @@ processors:
 
 {{- define "opentelemetry-collector.applyProfilesConfig" -}}
 {{- $config := mustMergeOverwrite (include "opentelemetry-collector.profilesCollectionConfig" .Values | fromYaml) .config }}
+{{- $metadataEnabled := and (hasKey .Values.Values.presets "metadata") .Values.Values.presets.metadata.enabled }}
+{{- if not $metadataEnabled }}
+{{- /* metadata preset off: its resource/metadata processor is undefined, so drop it from
+       the profiles pipeline (cluster/integration tagging only appears with the preset on) */}}
+{{- $pp := $config.service.pipelines.profiles }}
+{{- $_ := set $pp "processors" (without ($pp.processors | default (list)) "resource/metadata") }}
+{{- end }}
 {{- $config | toYaml }}
 {{- end }}
 

@@ -342,7 +342,10 @@ presets:
       - /var/log/system.log
     #   extraOperators: []
 
-  # Configures the collector to collect profiles.
+  # Configures the collector to collect profiles. With
+  # `presets.metadata.enabled: true` every profile is also tagged with the
+  # cluster name and integration name (resource/metadata processor); without
+  # it the pipeline omits that processor.
   profilesCollection:
     enabled: false
   # Configures Kubernetes attributes and service.name mapping for profiles.
