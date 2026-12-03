@@ -1,6 +1,29 @@
 {
   "$schema": "http://json-schema.org/schema#",
   "$defs": {
+    "exporterSendingQueue": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "numConsumers": { "type": "integer" },
+        "waitForResult": { "type": "boolean" },
+        "blockOnOverflow": { "type": "boolean" },
+        "sizer": { "enum": ["bytes", "items", "requests"] },
+        "queueSize": { "type": "integer" },
+        "storage": { "type": "string" },
+        "batch": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "sizer": { "enum": ["bytes", "items"] },
+            "minSize": { "type": "integer" },
+            "maxSize": { "type": "integer" },
+            "flushTimeout": { "type": "string" }
+          }
+        }
+      }
+    },
     "dbMonitoringDuration": {
       "type": "string",
       "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
@@ -1354,6 +1377,10 @@
               "description": "Scrape interval for every control plane component.",
               "type": "string"
             },
+            "semconv": {
+              "description": "When true (default), maps raw Prometheus labels on control-plane metrics to OpenTelemetry semantic conventions (e.g. namespace -> k8s.namespace.name, pod -> k8s.pod.name). Set false to keep the raw label names.",
+              "type": "boolean"
+            },
             "controllerManager": {
               "type": "object",
               "additionalProperties": false,
@@ -1839,6 +1866,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "sendingQueue": { "$ref": "#/$defs/exporterSendingQueue" },
             "enabled": {
               "description": "Specifies whether the collector should configure loadbalancing exporter.",
               "type": "boolean"
@@ -2154,6 +2182,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "sendingQueue": { "$ref": "#/$defs/exporterSendingQueue" },
             "enabled": {
               "description": "Specifies whether the collector should configure an OTLP exporter.",
               "type": "boolean"
@@ -3139,23 +3168,24 @@
           }
         },
         "batch": {
+          "description": "Deprecated. Accepted for compatibility and used only to print migration instructions.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "enabled": {
-              "description": "Specifies whether the batch processor preset is applied.",
+              "description": "Prints migration instructions in the Helm release notes. Has no effect on Collector configuration.",
               "type": "boolean"
             },
             "sendBatchSize": {
-              "description": "Specifies the send_batch_size for the batch processor.",
+              "description": "Number of items that triggers a batch send.",
               "type": "integer"
             },
             "sendBatchMaxSize": {
-              "description": "Specifies the send_batch_max_size for the batch processor.",
+              "description": "Maximum number of items per batch. Set to 0 for no limit.",
               "type": "integer"
             },
             "timeout": {
-              "description": "Specifies the timeout for the batch processor.",
+              "description": "Time before sending a batch below the size threshold.",
               "type": "string"
             }
           }

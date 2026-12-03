@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.143.10
+    helm.sh/chart: opentelemetry-collector-0.143.12
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -97,10 +97,6 @@ data:
       health_check:
         endpoint: ${env:MY_POD_IP}:13133
     processors:
-      batch:
-        send_batch_max_size: 2048
-        send_batch_size: 1024
-        timeout: 1s
       memory_limiter:
         check_interval: 5s
         limit_percentage: 80
@@ -227,7 +223,6 @@ data:
           - debug
           processors:
           - memory_limiter
-          - batch
           receivers:
           - otlp
         metrics:
@@ -237,7 +232,6 @@ data:
           - memory_limiter
           - transform/spanmetricsmulti
           - transform/prometheus
-          - batch
           receivers:
           - spanmetrics/0
           - spanmetrics/1
@@ -251,31 +245,27 @@ data:
           - memory_limiter
           - transform/spanmetricsmulti
           - redaction/spanname
-          - batch
           receivers:
           - otlp
         traces/0:
           exporters:
           - debug
           - spanmetrics/0
-          processors:
-          - batch
+          processors: []
           receivers:
           - routing
         traces/1:
           exporters:
           - debug
           - spanmetrics/1
-          processors:
-          - batch
+          processors: []
           receivers:
           - routing
         traces/default:
           exporters:
           - debug
           - spanmetrics/default
-          processors:
-          - batch
+          processors: []
           receivers:
           - routing
       telemetry:

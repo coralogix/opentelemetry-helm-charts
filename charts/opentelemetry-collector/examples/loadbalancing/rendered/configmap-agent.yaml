@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.143.10
+    helm.sh/chart: opentelemetry-collector-0.143.12
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -26,14 +26,34 @@ data:
           dns:
             hostname: localhost
         routing_key: service
+        sending_queue:
+          batch:
+            flush_timeout: 250ms
+            max_size: 2097152
+            min_size: 1048576
+            sizer: bytes
+          enabled: true
+          num_consumers: 20
+          queue_size: 314572800
+          sizer: bytes
+      otlp_grpc:
+        endpoint: localhost:4317
+        sending_queue:
+          batch:
+            flush_timeout: 250ms
+            max_size: 2097152
+            min_size: 1048576
+            sizer: bytes
+          enabled: true
+          num_consumers: 10
+          queue_size: 209715200
+          sizer: bytes
+        tls:
+          insecure: true
     extensions:
       health_check:
         endpoint: ${env:MY_POD_IP}:13133
     processors:
-      batch:
-        send_batch_max_size: 2048
-        send_batch_size: 1024
-        timeout: 1s
       k8s_attributes/profiles:
         extract:
           labels:
@@ -196,7 +216,6 @@ data:
           - debug
           processors:
           - memory_limiter
-          - batch
           receivers:
           - otlp
         metrics:
@@ -206,16 +225,14 @@ data:
           processors:
           - memory_limiter
           - transform/prometheus
-          - batch
           receivers:
           - prometheus
           - otlp
         profiles:
           exporters:
-          - loadbalancing
+          - otlp_grpc
           processors:
           - memory_limiter
-          - resource/metadata
           - k8s_attributes/profiles
           - transform/profiles
           receivers:
@@ -226,14 +243,12 @@ data:
           - forward/sampled
           processors:
           - memory_limiter
-          - batch
           receivers:
           - otlp
         traces/sampled:
           exporters:
           - loadbalancing
           processors:
-          - batch
           - probabilistic_sampler
           receivers:
           - forward/sampled
