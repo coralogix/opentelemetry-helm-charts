@@ -30,6 +30,12 @@ For an in-depth walk through getting started in Kubernetes using this helm chart
 
 See [UPGRADING.md](UPGRADING.md).
 
+Starting with `0.144.0`, DB monitoring targets also collect query samples, top
+queries, catalog snapshots, and PostgreSQL activity snapshots by default. To
+keep a metrics-only target, set `querySamples.enabled`, `topQueries.enabled`,
+and `catalog.enabled` to `false` on that target. For PostgreSQL, also set
+`activitySnapshots.enabled: false`.
+
 ## Security Considerations
 
 OpenTelemetry Collector recommends to bind receivers' servers to addresses that limit connections to authorized users.
@@ -90,6 +96,10 @@ The chart also provides several presets, detailed below, to help configure impor
 
 Use `presets.dbMonitoring` to monitor PostgreSQL and MySQL targets. Each target creates its own
 pipelines. Use one collector replica to avoid collecting the same database more than once.
+Once you enable the preset, each target collects metrics, query samples, top queries, estimated
+plans, and catalog snapshots by default. PostgreSQL targets also collect activity snapshots.
+Set `enabled: false` in a target's collection settings to turn that collection off. Server log
+collection is opt-in.
 For a dedicated DB collector, disable OTLP and autoscaling. Use `rollout.strategy: Recreate`
 to avoid overlapping collectors during upgrades. Upgrades will have a short collection gap.
 The PostgreSQL preset supports password and AWS IAM database authentication.

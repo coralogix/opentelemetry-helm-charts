@@ -11,10 +11,10 @@
     "receivers" dict
     "tls" (dict "insecure" false "insecure_skip_verify" false)
     "metrics" (dict "enabled" true)
-    "querySamples" (dict "enabled" false)
-    "activitySnapshots" (dict "enabled" false)
-    "topQueries" (dict "enabled" false)
-    "catalog" (dict "enabled" false)
+    "querySamples" (dict "enabled" true)
+    "activitySnapshots" (dict "enabled" true)
+    "topQueries" (dict "enabled" true)
+    "catalog" (dict "enabled" true)
     "rdsLogs" (dict "enabled" false)
 }}
 {{- range $target := $root.Values.presets.dbMonitoring.postgresql }}

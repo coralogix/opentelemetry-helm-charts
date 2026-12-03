@@ -439,7 +439,7 @@
       "additionalProperties": false,
       "properties": {
         "dbMonitoring": {
-          "description": "Collect PostgreSQL and MySQL metrics and optional query and catalog events.",
+          "description": "Collect PostgreSQL and MySQL metrics, query events, and catalog snapshots. Server logs are opt-in.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

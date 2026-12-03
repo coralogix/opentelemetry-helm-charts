@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.144.0 / 2026-12-03
+
+- [Change] Enable query samples, top queries with estimated plans, and catalog snapshots by default for PostgreSQL and MySQL monitoring targets. Enable PostgreSQL activity snapshots by default. Server log collection stays opt-in.
+
 ### v0.143.13 / 2026-12-03
 
 - [Feat] `presets.profilesAnnotationFilter`: select which workloads are profiled by Kubernetes Pod annotation. Enabling it keeps only the Pods annotated `profiling.coralogix.com/enabled: "true"`; `mode: exclude` instead drops the Pods annotated `"false"`. Every condition is scoped to the eBPF profiler's instrumentation scope, so profiles from SDK profilers on the same pipeline are never filtered.

@@ -156,7 +156,7 @@ extraConfig: {}
 # .Values.config and use the other fields supplied in the
 # values.yaml to configure k8s as necessary.
 presets:
-  # Collect PostgreSQL and MySQL metrics and optional query and catalog events.
+  # Collect PostgreSQL and MySQL metrics, query events, and catalog snapshots. Server logs are opt-in.
   dbMonitoring:
     enabled: false
     mysql: []
@@ -171,9 +171,9 @@ presets:
     #   # sqlAuth: {username: otel_catalog, password: '${env:MYSQL_CATALOG_PASSWORD}'}
     #   instanceId: production/storefront
     #   metrics: {enabled: true}
-    #   querySamples: {enabled: false}
-    #   topQueries: {enabled: false, planEvents: false, planCacheTTL: 1h}
-    #   catalog: {enabled: false}
+    #   querySamples: {enabled: true}
+    #   topQueries: {enabled: true, planEvents: false, planCacheTTL: 1h}
+    #   catalog: {enabled: true}
     #   receivers:
     #     performance: {collectionInterval: 60s}
     #     health: {collectionInterval: 60s}
@@ -225,10 +225,10 @@ presets:
     #     k8s.namespace.name: databases
     #     k8s.statefulset.name: orders-db
     #   metrics: {enabled: true}         # Includes health and per-database table metrics.
-    #   querySamples: {enabled: false}
-    #   activitySnapshots: {enabled: false}
-    #   topQueries: {enabled: false, planCacheTTL: 1h}
-    #   catalog: {enabled: false}         # Instance settings and per-database schemas.
+    #   querySamples: {enabled: true}
+    #   activitySnapshots: {enabled: true}
+    #   topQueries: {enabled: true, planCacheTTL: 1h}
+    #   catalog: {enabled: true}          # Instance settings and per-database schemas.
   # Adds ECS container logs attributes enrichment processor that extracts container_id from log.file.path
   # NOTE: The preset name is incorrect; it should be ecsContainerAttributes.
   ecsAttributesContainerLogs:

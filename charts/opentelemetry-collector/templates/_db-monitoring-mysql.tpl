@@ -10,9 +10,9 @@
 {{- $_ := set $names $target.name true }}
 {{- $id := printf "db_monitoring_mysql_%s" $target.name }}
 {{- $metrics := dig "metrics" "enabled" true $target }}
-{{- $top := dig "topQueries" "enabled" false $target }}
-{{- $samples := dig "querySamples" "enabled" false $target }}
-{{- $catalogEnabled := dig "catalog" "enabled" false $target }}
+{{- $top := dig "topQueries" "enabled" true $target }}
+{{- $samples := dig "querySamples" "enabled" true $target }}
+{{- $catalogEnabled := dig "catalog" "enabled" true $target }}
 {{- $serverLogs := $target.serverLogs | default dict }}
 {{- if not (or $metrics $top $samples $catalogEnabled $serverLogs.errorPaths $serverLogs.slowPaths) }}
 {{- continue }}

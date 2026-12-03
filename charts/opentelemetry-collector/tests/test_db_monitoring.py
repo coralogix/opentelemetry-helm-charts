@@ -227,8 +227,7 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertEqual(set(pipeline["receivers"]), {f"postgresql/{PREFIX}orders_queries", f"postgresql/{PREFIX}orders_samples"})
 
     def test_top_queries_and_activity_snapshots_use_separate_default_schedules(self):
-        config = render(values(target(collectionInterval="45s", topQueries={"enabled": True},
-                                      activitySnapshots={"enabled": True})))
+        config = render(values(target(collectionInterval="45s")))
         pipelines = config["service"]["pipelines"]
         queries = pipelines[f"logs/{PREFIX}orders_queries"]
         snapshots = pipelines[f"logs/{PREFIX}orders_activity"]
@@ -239,17 +238,17 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertEqual(top["top_query_collection"]["top_n_query"], 200)
         self.assertEqual(top["top_query_collection"]["max_rows_per_query"], 200)
         self.assertFalse(top["events"]["db.server.query_sample"]["enabled"])
+        samples = config["receivers"][queries["receivers"][1]]
+        self.assertEqual(samples["collection_interval"], "45s")
+        self.assertTrue(samples["events"]["db.server.query_sample"]["enabled"])
         self.assertEqual(activity["collection_interval"], "10s")
         self.assertEqual(snapshots["exporters"], queries["exporters"])
 
     def test_postgresql_default_schedules_and_rds_database_exclusions(self):
-        features = {
-            "databases": ["postgres", "rdsadmin"],
-            "querySamples": {"enabled": True}, "topQueries": {"enabled": True}, "catalog": {"enabled": True},
-        }
-        inventory = target("inventory", **features)
+        databases = ["postgres", "rdsadmin"]
+        inventory = target("inventory", databases=databases)
         inventory["host"] = "inventory.example.us-east-1.rds.amazonaws.com"
-        config = render(values(target(**features), inventory))
+        config = render(values(target(databases=databases), inventory))
         receivers = config["receivers"]
         for name, schema_delay in [("orders", "3m"), ("inventory", "30s")]:
             prefix = f"{PREFIX}{name}"
@@ -265,6 +264,7 @@ class DbMonitoringTests(unittest.TestCase):
             self.assertEqual(receivers[f"sql_query/{prefix}_details"]["initial_delay"], "30s")
             self.assertEqual(receivers[f"sql_query/{prefix}_schema_postgres"]["initial_delay"], schema_delay)
             self.assertTrue(receivers[f"postgresql/{prefix}_queries"]["events"]["db.server.query_sample"]["enabled"])
+            self.assertTrue(receivers[f"postgresql/{prefix}_queries"]["events"]["db.server.top_query"]["enabled"])
 
         for component in ["metrics", "queries"]:
             self.assertEqual(receivers[f"postgresql/{PREFIX}inventory_{component}"]["exclude_databases"], ["rdsadmin"])
@@ -368,6 +368,8 @@ class DbMonitoringTests(unittest.TestCase):
         cluster = "/aws/rds/cluster/billing/postgresql"
         inventory = target(
             "inventory", auth={"aws_iam": {"region": "us-east-1"}}, metrics={"enabled": False},
+            querySamples={"enabled": False}, topQueries={"enabled": False},
+            catalog={"enabled": False}, activitySnapshots={"enabled": False},
             rdsLogs={"enabled": True},
         )
         billing = target(

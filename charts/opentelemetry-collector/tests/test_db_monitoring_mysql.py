@@ -17,9 +17,8 @@ def mysql_values(*targets):
 
 class MySQLMonitoringTests(unittest.TestCase):
     def test_mysql_uses_reference_schedules_and_routes_by_engine(self):
-        settings = mysql_values(target(querySamples={"enabled": True}, topQueries={"enabled": True},
-                                       catalog={"enabled": True}))
-        settings["presets"]["dbMonitoring"]["postgresql"] = [target(topQueries={"enabled": True}, catalog={"enabled": True})]
+        settings = mysql_values(target())
+        settings["presets"]["dbMonitoring"]["postgresql"] = [target()]
         config = render(settings)
         prefix = PREFIX + "orders"
         receivers = config["receivers"]
@@ -44,6 +43,9 @@ class MySQLMonitoringTests(unittest.TestCase):
                              "max_query_sample_count": 1000}.items():
             self.assertEqual(queries["top_query_collection"][field], value)
         pipelines = config["service"]["pipelines"]
+        self.assertEqual({name for name in pipelines if prefix in name}, {
+            f"metrics/{prefix}", f"logs/{prefix}_queries", f"logs/{prefix}_catalog",
+        })
         for pipeline, subsystem in [
             (f"metrics/{prefix}", "mysql"),
             (f"logs/{prefix}_queries", "mysql-slow-queries"),
