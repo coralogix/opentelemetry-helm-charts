@@ -1012,9 +1012,9 @@ profile. Two modes:
 Every condition is scoped to the eBPF profiler's instrumentation scope
 (`go.opentelemetry.io/ebpf-profiler` by default, configurable via
 `scopeName`), so profiles from SDK profilers on the same pipeline are never
-filtered. A Pod missing the annotation never matches (so it is always
-profiled in `include` mode unless annotated, and never dropped in `exclude`
-mode unless annotated `false`).
+filtered. A Pod missing the annotation never matches: in `include` mode its
+profiles are dropped (only annotated Pods are profiled), and in `exclude`
+mode its profiles are kept (only annotated-`false` Pods are dropped).
 
 Requires `presets.profilesCollection.enabled: true` and
 `presets.profilesK8sAttributes.enabled: true` (both enforced with a render

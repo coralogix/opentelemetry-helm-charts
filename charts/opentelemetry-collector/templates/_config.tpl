@@ -986,6 +986,10 @@ processors:
         {{- $scopeName := $filter.scopeName | replace "\\" "\\\\" | replace "\"" "\\\"" }}
         {{- $attribute := printf "k8s.annotation.%s" $key | replace "\\" "\\\\" | replace "\"" "\\\"" }}
         {{- $escapedValue := $value | replace "\\" "\\\\" | replace "\"" "\\\"" }}
+        {{- /* YAML single-quoted scalars escape apostrophes by doubling */}}
+        {{- $scopeName = $scopeName | replace "'" "''" }}
+        {{- $attribute = $attribute | replace "'" "''" }}
+        {{- $escapedValue = $escapedValue | replace "'" "''" }}
         {{- if eq $filter.mode "include" }}
         - 'instrumentation_scope.name == "{{ $scopeName }}" and resource.attributes["{{ $attribute }}"] != "{{ $escapedValue }}"'
         {{- else }}
