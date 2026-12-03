@@ -1,8 +1,0 @@
-presets:
-  profilesAnnotationFilter:
-    enabled: true
-  profilesK8sAttributes:
-    serviceAnnotations:
-    - from: pod
-      key: service.annot
-      tag_name: k8s.annotation.service-annot
