@@ -171,9 +171,27 @@ receivers:
     initial_delay: 30s
     queries:
     - sql: |
+        {{- if .awsIAM }}
+        WITH aws_identity AS (
+          SELECT MAX(CASE WHEN VARIABLE_NAME = 'aurora_server_id' THEN NULLIF(VARIABLE_VALUE, '') END) AS instance_id,
+                 COUNT(*) > 0 AS is_aurora
+          FROM performance_schema.global_variables
+          WHERE VARIABLE_NAME IN ('aurora_server_id', 'aurora_version')
+        )
+        {{- end }}
         SELECT 'db.instance' AS state_kind,
                @@version AS db_version,
                IF(@@super_read_only OR @@read_only, 'replica', 'primary') AS db_role,
+               {{- if .awsIAM }}
+               COALESCE(aws_identity.instance_id, {{ .endpointInstance | squote }}) AS rds_instance_identifier,
+               {{ .endpointRegion | squote }} AS rds_region,
+               CASE WHEN aws_identity.is_aurora THEN 'aurora-mysql'
+                    ELSE {{ ternary "mysql" "" (ne .endpointRegion "") | squote }} END AS rds_engine,
+               {{- else }}
+               '' AS rds_instance_identifier,
+               '' AS rds_region,
+               '' AS rds_engine,
+               {{- end }}
                CAST(@@max_connections AS CHAR) AS max_connections,
                (SELECT CONCAT('[', COALESCE(GROUP_CONCAT(JSON_QUOTE(SCHEMA_NAME) ORDER BY SCHEMA_NAME), ''), ']')
                 FROM information_schema.SCHEMATA
@@ -196,11 +214,17 @@ receivers:
                 JOIN performance_schema.variables_info i ON i.VARIABLE_NAME = g.VARIABLE_NAME
                 LEFT JOIN performance_schema.persisted_variables p ON p.VARIABLE_NAME = g.VARIABLE_NAME
                 WHERE g.VARIABLE_NAME NOT IN ('gtid_executed', 'gtid_purged', 'gtid_owned')) AS settings
+        {{- if .awsIAM }}
+        FROM aws_identity
+        {{- end }}
       logs:
       - body_column: state_kind
         attribute_columns:
         - db_version
         - db_role
+        - rds_instance_identifier
+        - rds_region
+        - rds_engine
         - max_connections
         - databases
         - extensions
@@ -362,6 +386,9 @@ processors:
       - 'set(attributes["otel.entity.id"], {"db.schema.instance.id": resource.attributes["cx.db.instance.id"]}) where body == "db.schema"'
       - set(attributes["db.system.version"], attributes["db_version"]) where body == "db.instance"
       - set(attributes["db.role"], attributes["db_role"]) where body == "db.instance"
+      - set(attributes["aws.rds.db_instance_identifier"], attributes["rds_instance_identifier"]) where body == "db.instance" and attributes["rds_instance_identifier"] != nil and attributes["rds_instance_identifier"] != ""
+      - set(attributes["cloud.region"], attributes["rds_region"]) where body == "db.instance" and attributes["rds_region"] != nil and attributes["rds_region"] != ""
+      - set(attributes["cx.aws.rds.engine"], attributes["rds_engine"]) where body == "db.instance" and attributes["rds_engine"] != nil and attributes["rds_engine"] != ""
       - set(attributes["db.max_connections"], attributes["max_connections"]) where body == "db.instance"
       - set(attributes["db.databases"], ParseJSON(attributes["databases"])) where body == "db.instance"
       - set(attributes["db.extensions"], ParseJSON(attributes["extensions"])) where body == "db.instance"
@@ -371,7 +398,7 @@ processors:
       - set(attributes["db.schema.variant_count"], attributes["variant_count"]) where body == "db.schema"
       - set(attributes["db.schema.hash"], attributes["schema_hash"]) where body == "db.schema"
       - set(attributes["db.schema.variants"], ParseJSON(attributes["schema_variants"])) where body == "db.schema"
-      - delete_matching_keys(attributes, "^(db_version|db_role|max_connections|databases|extensions|replication_channels|settings|database_count|variant_count|schema_hash|schema_variants)$")
+      - delete_matching_keys(attributes, "^(db_version|db_role|rds_instance_identifier|rds_region|rds_engine|max_connections|databases|extensions|replication_channels|settings|database_count|variant_count|schema_hash|schema_variants)$")
   semconv:
     error_mode: ignore
     metric_statements:

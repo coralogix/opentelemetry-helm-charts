@@ -294,9 +294,8 @@ OTLP receiver, Service, and OTLP ports. It uses one replica with `Recreate` upda
 Add targets under `presets.dbMonitoring.mysql`. The preset targets MySQL 8.0 and
 8.4 with `performance_schema` enabled. Each target needs `name`, `host`,
 `username`, `auth`, and `instanceId`. The default port is `3306`.
-For RDS, use the RDS instance identifier as `instanceId` and include its AWS
-identity in `resourceAttributes`. The [MySQL example](examples/db-monitoring-mysql/values.yaml)
-shows a self-hosted target and an RDS target.
+The [MySQL example](examples/db-monitoring-mysql/values.yaml) shows a
+self-hosted target and an RDS target.
 
 Set `auth.password` to use one login for all receivers. Set `auth.aws_iam.region`
 for native MySQL receivers on RDS. For any SQL collection with IAM, set
@@ -311,6 +310,19 @@ system trust store for the SQL receiver. The example mounts the RDS CA and sets
 For IAM, enable IAM authentication on the database, configure the MySQL user
 for `AWSAuthenticationPlugin`, and give the Collector's AWS identity
 `rds-db:connect`.
+
+The preset defaults `cloud.provider` to `aws` and `cloud.platform` to
+`aws_rds` for detected RDS or Aurora targets. Supply `cloud.account.id`
+through `resourceAttributes`.
+
+For `auth.aws_iam` targets, the catalog reads the connected Aurora MySQL
+instance ID from `aurora_server_id`. It can also read the instance ID from a
+direct RDS or Aurora endpoint and the region from a regional AWS endpoint.
+It sets `cx.aws.rds.engine` to `aurora-mysql` when it detects Aurora and
+to `mysql` for other recognized RDS endpoints. You can supply fallbacks for
+the instance ID, engine, and region through `resourceAttributes`.
+Instance and schema catalog records share the direct endpoint ID.
+Cluster, proxy, and custom endpoints use `instanceId` to link both records.
 
 | Receiver setting | Collection | Default interval | Enabled by |
 | --- | --- | --- | --- |

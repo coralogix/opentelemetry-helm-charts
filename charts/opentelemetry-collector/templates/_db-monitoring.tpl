@@ -214,15 +214,7 @@
 {{- $details := printf "sql_query/%s_details" $id }}
 {{- $detailsConfig := deepCopy $postgresql.receivers.details }}
 {{- $query := first $detailsConfig.queries }}
-{{- $lookup := dict "awsIAM" (hasKey $target.auth "aws_iam") "endpointInstance" "" "endpointRegion" "" }}
-{{- if and $lookup.awsIAM (regexMatch `^[a-z0-9-]+\.[a-z0-9-]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
-{{- $labels := splitList "." $endpoint }}
-{{- $_ := set $lookup "endpointRegion" (index $labels 2) }}
-{{- /* Cluster and proxy endpoints have a type prefix in the second label. */}}
-{{- if regexMatch `^[a-z0-9]+$` (index $labels 1) }}
-{{- $_ := set $lookup "endpointInstance" (index $labels 0) }}
-{{- end }}
-{{- end }}
+{{- $lookup := include "opentelemetry-collector.dbMonitoringAwsCatalogLookup" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
 {{- $_ := set $query "sql" (tpl $query.sql $lookup | trimPrefix "\n") }}
 {{- $_ := set $generated.receivers $details (mustMergeOverwrite $detailsConfig $sql $options.details) }}
 {{- $receivers := list $details }}
@@ -264,6 +256,19 @@
 {{- $_ := set $result.service "extensions" (concat ($result.service.extensions | default list) $iamExtensions | uniq) }}
 {{- end }}
 {{- $result | toYaml }}
+{{- end }}
+
+{{- define "opentelemetry-collector.dbMonitoringAwsCatalogLookup" -}}
+{{- $lookup := dict "awsIAM" .awsIAM "endpointInstance" "" "endpointRegion" "" }}
+{{- if and .awsIAM (regexMatch `^[a-z0-9-]+\.[a-z0-9-]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` .endpoint) }}
+{{- $labels := splitList "." .endpoint }}
+{{- $_ := set $lookup "endpointRegion" (index $labels 2) }}
+{{- /* Cluster and proxy endpoints have a type prefix in the second label. */}}
+{{- if regexMatch `^[a-z0-9]+$` (index $labels 1) }}
+{{- $_ := set $lookup "endpointInstance" (index $labels 0) }}
+{{- end }}
+{{- end }}
+{{- $lookup | toYaml }}
 {{- end }}
 
 {{- define "opentelemetry-collector.dbMonitoringExporters" -}}

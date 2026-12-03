@@ -82,12 +82,12 @@ class MySQLMonitoringTests(unittest.TestCase):
             receiver = config["receivers"][f"mysql/{prefix}_{kind}"]
             self.assertEqual(receiver["db_auth"], "aws_iam_db_auth/eu-west-1")
             self.assertNotIn("password", receiver)
-        for kind in ["health", "tables"]:
+        for kind in ["health", "tables", "details", "schema"]:
             receiver = config["receivers"][f"sql_query/{prefix}_{kind}"]
             self.assertEqual(receiver["username"], "catalog_reader")
             self.assertEqual(receiver["password"], "${env:CATALOG_PASSWORD}")
             self.assertNotIn("db_auth", receiver)
-            self.assertEqual(receiver["collection_interval"], "45s")
+            self.assertEqual(receiver["collection_interval"], "45s" if kind in {"health", "tables"} else "5m")
         top_queries = config["receivers"][f"mysql/{prefix}_queries"]
         self.assertTrue(top_queries["events"]["db.server.query_plan"]["enabled"])
         self.assertFalse(top_queries["events"]["db.server.query_sample"]["enabled"])
@@ -96,6 +96,53 @@ class MySQLMonitoringTests(unittest.TestCase):
         conditions = config["processors"][f"filter/{prefix}_own_queries"]["logs"]["log_record"]
         self.assertIn('attributes["user.name"] == "catalog_reader"', conditions)
         self.assertIn("aws_iam_db_auth/eu-west-1", config["service"]["extensions"])
+
+    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the chart Collector binary")
+    def test_mysql_catalog_aws_identity_and_fallbacks(self):
+        iam = {"aws_iam": {"region": "eu-west-1"}}
+        fallbacks = {"aws.rds.db_instance_identifier": "configured-instance",
+                     "cloud.region": "eu-west-1", "cx.aws.rds.engine": "mysql"}
+        discovered = {"aws.rds.db_instance_identifier": "connected-instance",
+                      "cloud.region": "eu-north-1", "cx.aws.rds.engine": "aurora-mysql"}
+        for host, auth, entity_id, aws_identity in [
+            ("inventory.abcdef.eu-north-1.rds.amazonaws.com", iam, "inventory", discovered),
+            ("inventory.cluster-ro-abcdef.eu-north-1.rds.amazonaws.com", iam, "production/orders", discovered),
+            ("inventory.proxy-abcdef.eu-north-1.rds.amazonaws.com", iam, "production/orders", discovered),
+            ("inventory.internal", iam, "production/orders", fallbacks),
+            ("inventory.abcdef.eu-north-1.rds.amazonaws.com", None, "production/orders", fallbacks),
+        ]:
+            with self.subTest(host=host, iam=bool(auth)):
+                item = target(auth=auth, resourceAttributes=fallbacks,
+                              sqlAuth={"username": "catalog_reader", "password": "${env:CATALOG_PASSWORD}"})
+                item["host"] = host
+                config = render(mysql_values(item))
+                prefix = PREFIX + "orders"
+                query = config["receivers"][f"sql_query/{prefix}_details"]["queries"][0]["sql"]
+                self.assertEqual("aurora_server_id" in query, bool(auth))
+                self.assertNotIn("{{", query)
+                instance = {"kind": "db.instance", "databases": "[]", "extensions": "[]",
+                            "replication_channels": "[]", "settings": "[]"}
+                if aws_identity == discovered:
+                    instance.update(rds_instance_identifier="connected-instance", rds_region="eu-north-1",
+                                    rds_engine="aurora-mysql")
+                records = collect_logs(config, config["service"]["pipelines"][f"logs/{prefix}_catalog"], [
+                    instance, {"kind": "db.schema", "schema_variants": "[]"},
+                ], [
+                    {"type": "json_parser", "parse_to": "attributes"},
+                    {"type": "move", "from": "attributes.kind", "to": "body"},
+                ])
+                actual = {}
+                for record in records:
+                    attrs = {entry["key"]: entry["value"] for entry in record["attributes"]}
+                    body = record["body"]["stringValue"]
+                    key = "db.instance.id" if body == "db.instance" else "db.schema.instance.id"
+                    identity = attrs["otel.entity.id"]["kvlistValue"]["values"]
+                    self.assertEqual(identity, [{"key": key, "value": {"stringValue": entity_id}}])
+                    self.assertEqual(attrs["cloud.provider"]["stringValue"], "aws")
+                    self.assertEqual(attrs["cloud.platform"]["stringValue"], "aws_rds")
+                    self.assertTrue({"rds_engine", "rds_region", "rds_instance_identifier"}.isdisjoint(attrs))
+                    actual[body] = {key: attrs[key]["stringValue"] for key in fallbacks}
+                self.assertEqual(actual, {"db.instance": aws_identity, "db.schema": fallbacks})
 
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the chart Collector binary")
     def test_mysql_query_and_plan_events_keep_the_same_correlation_key(self):
