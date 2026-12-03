@@ -51,7 +51,7 @@ generate-examples:
 		EXAMPLES=$$(find $${EXAMPLES_DIR} -type d -maxdepth 1 -mindepth 1 -exec basename \{\} \;); \
 		$(call run_parallel_with_logging,$${EXAMPLES},$${chart_name}, \
 			echo "Generating example: $${example}"; \
-			VALUES=$$(find $${EXAMPLES_DIR}/$${example} -name *values.yaml); \
+			VALUES=$$(find $${EXAMPLES_DIR}/$${example} -name *values.yaml | sort); \
 			rm -rf "$${EXAMPLES_DIR}/$${example}/rendered"; \
 			for value in $${VALUES}; do \
 				printf "Using values file: $${value}\n"; \
@@ -85,7 +85,7 @@ check-examples:
 		$(call run_parallel_with_logging,$${EXAMPLES},$${chart_name}, \
 			echo "Checking example: $${example}"; \
 			EXAMPLE_TMP="${TMP_DIRECTORY}/check-$${chart_name}-$${example}"; \
-			VALUES=$$(find $${EXAMPLES_DIR}/$${example} -name *values.yaml); \
+			VALUES=$$(find $${EXAMPLES_DIR}/$${example} -name *values.yaml | sort); \
 			for value in $${VALUES}; do \
 				helm template example charts/$${chart_name} --namespace default --values $${value} --output-dir "$${EXAMPLE_TMP}" | sed '/^$$/d'; \
 				SUBCHARTS_DIR=$${EXAMPLE_TMP}/$${chart_name}/charts; \
