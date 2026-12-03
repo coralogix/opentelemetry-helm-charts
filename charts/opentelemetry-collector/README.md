@@ -133,7 +133,8 @@ variable reference in the collector ConfigMap. Do not put a real password in cha
 
 Target names must be unique within `postgresql`. Use lowercase letters, digits, and
 hyphens. Names form the receiver and pipeline IDs. Reordering targets does not change
-those IDs. Set `instanceId` to a stable database identity. It becomes `cx.db.instance.id`.
+those IDs. Set `instanceId` to a stable database identity. It is the default value for
+`cx.db.instance.id` and the fallback for catalog IDs.
 
 The port defaults to `5432`. `connectDatabase` defaults to `postgres`.
 `databases` defaults to `[connectDatabase]`. List the databases whose metrics and
@@ -183,9 +184,22 @@ the target use that login. Set the password under `auth.password`.
 For RDS or Aurora, set the database user in `username` and the AWS region in `auth.aws_iam.region`.
 Use the RDS endpoint and TLS. Configure the collector workload's IAM identity for
 `rds-db:connect` and grant the database user `rds_iam`.
-Set `instanceId` and `resourceAttributes.aws.rds.db_instance_identifier` to the RDS
-instance identifier. Include the AWS account, region, and platform resource
-attributes to link the data to the RDS integration.
+To link with the RDS integration, include the AWS account and platform in
+`resourceAttributes`. For IAM-authenticated direct RDS or Aurora instance
+endpoints, the catalog uses the instance identifier from the hostname in both
+`db.instance.id` and the schema records' `db.schema.instance.id`. For other
+targets, including cluster and proxy endpoints, both catalog IDs use `instanceId`.
+For `auth.aws_iam` targets, the catalog fills in `aws.rds.db_instance_identifier`
+from `aurora_db_instance_identifier()` or `rds_tools.db_instance_identifier()`.
+The RDS function requires the `rds_tools` extension version 1.2 or later and
+permission to call it. If the lookup is unavailable, an AWS instance endpoint
+can supply the identifier.
+
+The catalog sets `cloud.region` from Aurora when the replication data gives one
+region for the connected instance. It falls back to the region in a regional AWS
+endpoint. For targets where the lookup cannot identify the instance or region,
+provide `aws.rds.db_instance_identifier` or `cloud.region` in
+`resourceAttributes`. Explicit attributes take precedence.
 
 ```yaml
 # Settings on a PostgreSQL target

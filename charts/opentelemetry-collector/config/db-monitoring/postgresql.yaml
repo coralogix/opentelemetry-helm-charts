@@ -171,9 +171,55 @@ receivers:
     driver: postgres
     queries:
     - sql: |
+        {{- if .awsIAM }}
+        -- Select the SQL text before parsing vendor-only functions.
+        WITH aws_lookup AS (
+          SELECT CASE
+            WHEN pg_catalog.has_function_privilege(
+              pg_catalog.to_regprocedure('pg_catalog.aurora_db_instance_identifier()'), 'EXECUTE')
+            THEN CASE WHEN pg_catalog.has_function_privilege(
+              pg_catalog.to_regprocedure('pg_catalog.aurora_global_db_instance_status()'), 'EXECUTE')
+              THEN $aurora$
+                SELECT instance_id, (
+                  SELECT min(aws_region)
+                  FROM pg_catalog.aurora_global_db_instance_status()
+                  WHERE server_id = instance.instance_id AND aws_region <> ''
+                  HAVING count(DISTINCT aws_region) = 1
+                ) AS region
+                FROM (SELECT pg_catalog.aurora_db_instance_identifier() AS instance_id) AS instance
+              $aurora$
+              ELSE 'SELECT pg_catalog.aurora_db_instance_identifier() AS instance_id, NULL::text AS region'
+            END
+            WHEN EXISTS (
+              SELECT 1 FROM pg_catalog.pg_extension e
+              JOIN pg_catalog.pg_depend d ON d.refobjid = e.oid AND d.refclassid = 'pg_catalog.pg_extension'::regclass
+              JOIN pg_catalog.pg_proc p ON p.oid = d.objid AND d.classid = 'pg_catalog.pg_proc'::regclass
+              WHERE e.extname = 'rds_tools' AND d.deptype = 'e'
+                AND p.pronamespace = pg_catalog.to_regnamespace('rds_tools')
+                AND p.proname = 'db_instance_identifier' AND p.pronargs = 0
+                AND pg_catalog.has_schema_privilege(p.pronamespace, 'USAGE')
+                AND pg_catalog.has_function_privilege(p.oid, 'EXECUTE')
+            ) THEN 'SELECT rds_tools.db_instance_identifier() AS instance_id, NULL::text AS region'
+          END AS sql
+        ), aws_identity AS (
+          SELECT CASE WHEN sql IS NOT NULL THEN (
+            SELECT to_jsonb(identity)
+            FROM XMLTABLE('/row' PASSING pg_catalog.query_to_xml(sql, false, true, '')
+              COLUMNS instance_id text PATH 'instance_id', region text PATH 'region') AS identity
+          ) END AS metadata
+          FROM aws_lookup
+        )
+        {{- end }}
         SELECT 'db.instance' AS state_kind,
                current_setting('server_version') AS db_version,
                CASE WHEN pg_is_in_recovery() THEN 'replica' ELSE 'primary' END AS db_role,
+               {{- if .awsIAM }}
+               COALESCE(NULLIF(metadata->>'instance_id', ''), {{ .endpointInstance | squote }}) AS rds_instance_identifier,
+               COALESCE(NULLIF(metadata->>'region', ''), {{ .endpointRegion | squote }}) AS rds_region,
+               {{- else }}
+               '' AS rds_instance_identifier,
+               '' AS rds_region,
+               {{- end }}
                pg_postmaster_start_time()::text AS db_start_time,
                current_setting('max_connections') AS max_connections,
                (SELECT json_agg(datname ORDER BY datname) FROM pg_database WHERE datallowconn AND NOT datistemplate)::text AS databases,
@@ -183,11 +229,16 @@ receivers:
                (SELECT json_agg(json_build_object(
                   'name', name, 'value', setting, 'unit', unit, 'source', source, 'default', boot_val,
                   'pending_restart', pending_restart, 'context', context) ORDER BY name) FROM pg_settings)::text AS settings
+        {{- if .awsIAM }}
+        FROM aws_identity
+        {{- end }}
       logs:
       - body_column: state_kind
         attribute_columns:
         - db_version
         - db_role
+        - rds_instance_identifier
+        - rds_region
         - db_start_time
         - max_connections
         - databases
@@ -394,6 +445,8 @@ processors:
       - 'set(attributes["otel.entity.id"], {"db.schema.instance.id": resource.attributes["cx.db.instance.id"], "db.namespace": attributes["db.namespace"]}) where body == "db.schema"'
       - set(attributes["db.system.version"], attributes["db_version"]) where body == "db.instance"
       - set(attributes["db.role"], attributes["db_role"]) where body == "db.instance"
+      - set(attributes["aws.rds.db_instance_identifier"], attributes["rds_instance_identifier"]) where body == "db.instance" and attributes["aws.rds.db_instance_identifier"] == nil and attributes["rds_instance_identifier"] != nil and attributes["rds_instance_identifier"] != ""
+      - set(attributes["cloud.region"], attributes["rds_region"]) where body == "db.instance" and attributes["cloud.region"] == nil and attributes["rds_region"] != nil and attributes["rds_region"] != ""
       - set(attributes["db.start_time"], attributes["db_start_time"]) where body == "db.instance"
       - set(attributes["db.max_connections"], attributes["max_connections"]) where body == "db.instance"
       - set(attributes["db.databases"], ParseJSON(attributes["databases"])) where body == "db.instance"
@@ -404,4 +457,4 @@ processors:
       - set(attributes["db.schema.variant_count"], attributes["variant_count"]) where body == "db.schema"
       - set(attributes["db.schema.hash"], attributes["schema_hash"]) where body == "db.schema"
       - set(attributes["db.schema.variants"], ParseJSON(attributes["schema_variants"])) where body == "db.schema"
-      - delete_matching_keys(attributes, "^(datname|db_version|db_role|db_start_time|max_connections|databases|extensions|replication_slots|settings|database_count|variant_count|schema_hash|schema_variants)$")
+      - delete_matching_keys(attributes, "^(datname|db_version|db_role|rds_instance_identifier|rds_region|db_start_time|max_connections|databases|extensions|replication_slots|settings|database_count|variant_count|schema_hash|schema_variants)$")

@@ -203,7 +203,20 @@
 {{- end }}
 {{- if $target.catalog.enabled }}
 {{- $details := printf "sql_query/%s_details" $id }}
-{{- $_ := set $generated.receivers $details (mustMergeOverwrite (deepCopy $postgresql.receivers.details) $sql $options.details) }}
+{{- $detailsConfig := deepCopy $postgresql.receivers.details }}
+{{- $query := first $detailsConfig.queries }}
+{{- $lookup := dict "awsIAM" (hasKey $target.auth "aws_iam") "endpointInstance" "" "endpointRegion" "" }}
+{{- $endpoint := trimSuffix "." (lower $target.host) }}
+{{- if and $lookup.awsIAM (regexMatch `^[a-z0-9-]+\.[a-z0-9-]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
+{{- $labels := splitList "." $endpoint }}
+{{- $_ := set $lookup "endpointRegion" (index $labels 2) }}
+{{- /* Cluster and proxy endpoints have a type prefix in the second label. */}}
+{{- if regexMatch `^[a-z0-9]+$` (index $labels 1) }}
+{{- $_ := set $lookup "endpointInstance" (index $labels 0) }}
+{{- end }}
+{{- end }}
+{{- $_ := set $query "sql" (tpl $query.sql $lookup | trimPrefix "\n") }}
+{{- $_ := set $generated.receivers $details (mustMergeOverwrite $detailsConfig $sql $options.details) }}
 {{- $receivers := list $details }}
 {{- $receiverOverrides := $config.receivers | default dict }}
 {{- $detailsInterval := dig $details "collection_interval" $options.details.collection_interval $receiverOverrides }}
@@ -224,8 +237,14 @@
 {{- $_ := set $generated.processors $catalog $postgresql.processors.catalog }}
 {{- $catalogInterval := printf "transform/%s_catalog_interval" $id }}
 {{- $_ := set $generated.processors $catalogInterval (dict "log_statements" (list (dict "context" "log" "statements" $intervalStatements))) }}
+{{- $catalogProcessors := list "memory_limiter" $identity }}
+{{- with $lookup.endpointInstance }}
+{{- $catalogIdentity := printf "resource/%s_catalog_identity" $id }}
+{{- $_ := set $generated.processors $catalogIdentity (dict "attributes" (list (dict "key" "cx.db.instance.id" "value" . "action" "upsert"))) }}
+{{- $catalogProcessors = append $catalogProcessors $catalogIdentity }}
+{{- end }}
 {{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "kind" "catalog") | fromYamlArray }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity $catalog $catalogInterval) "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (concat $catalogProcessors (list $catalog $catalogInterval)) "exporters" $exporters) }}
 {{- end }}
 {{- end }}
 {{- if $root.Values.presets.dbMonitoring.mysql }}

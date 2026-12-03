@@ -278,6 +278,20 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertNotIn("exclude_databases", receivers[f"postgresql/{PREFIX}inventory_queries"])
         self.assertIn(f"sql_query/{PREFIX}inventory_schema_rdsadmin", receivers)
 
+    def test_aws_catalog_lookup_only_runs_with_iam_auth(self):
+        iam = target("iam", auth={"aws_iam": {"region": "us-east-1"}})
+        iam["host"] = "inventory.cluster-abcdefghijkl.eu-west-1.rds.amazonaws.com"
+        receivers = render(values(target(), iam))["receivers"]
+        password_query = receivers[f"sql_query/{PREFIX}orders_details"]["queries"][0]["sql"]
+        iam_query = receivers[f"sql_query/{PREFIX}iam_details"]["queries"][0]["sql"]
+        for function in ["aurora_db_instance_identifier()", "rds_tools.db_instance_identifier()",
+                         "aurora_global_db_instance_status()"]:
+            self.assertNotIn(function, password_query)
+            self.assertIn(function, iam_query)
+        self.assertIn("'eu-west-1') AS rds_region", iam_query)
+        self.assertNotIn("'us-east-1'", iam_query)
+        self.assertNotIn("'inventory') AS rds_instance_identifier", iam_query)
+
     def test_auth_applies_to_every_receiver_for_each_target(self):
         features = {
             "querySamples": {"enabled": True}, "topQueries": {"enabled": True}, "catalog": {"enabled": True},
@@ -472,6 +486,40 @@ class DbMonitoringTests(unittest.TestCase):
             self.assertNotEqual(updated["schema_hash"], snapshot()["schema_hash"])
         finally:
             sql(f'DROP SCHEMA "{schema}" CASCADE')
+
+    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
+    def test_catalog_schema_records_use_the_instance_record_id(self):
+        iam = {"aws_iam": {"region": "eu-west-1"}}
+        for host, auth, expected_id in [
+            ("inventory.abcdefghijkl.eu-west-1.rds.amazonaws.com", iam, "inventory"),
+            ("inventory.cluster-ro-abcdefghijkl.eu-west-1.rds.amazonaws.com", iam, "production/orders"),
+            ("inventory.proxy-abcdefghijkl.eu-west-1.rds.amazonaws.com", iam, "production/orders"),
+            ("inventory.abcdefghijkl.eu-west-1.rds.amazonaws.com", None, "production/orders"),
+        ]:
+            with self.subTest(host=host, iam=bool(auth)):
+                item = target(auth=auth, databases=["orders", "billing"])
+                item["host"] = host
+                config = render(values(item))
+                pipeline = config["service"]["pipelines"][f"logs/{PREFIX}orders_catalog"]
+                records = collect_logs(config, pipeline, [
+                    {"kind": "db.instance", "rds_instance_identifier": "connected-instance", "databases": "[]",
+                     "extensions": "[]", "replication_slots": "[]", "settings": "[]"},
+                    {"kind": "db.schema", "datname": "orders", "schema_variants": "[]"},
+                    {"kind": "db.schema", "datname": "billing", "schema_variants": "[]"},
+                ], [
+                    {"type": "json_parser", "parse_to": "attributes"},
+                    {"type": "move", "from": "attributes.kind", "to": "body"},
+                ])
+                identities = []
+                for record in records:
+                    attrs = {entry["key"]: entry["value"] for entry in record["attributes"]}
+                    identity = attrs["otel.entity.id"]["kvlistValue"]["values"]
+                    identities.append({entry["key"]: entry["value"]["stringValue"] for entry in identity})
+                self.assertCountEqual(identities, [
+                    {"db.instance.id": expected_id},
+                    {"db.schema.instance.id": expected_id, "db.namespace": "orders"},
+                    {"db.schema.instance.id": expected_id, "db.namespace": "billing"},
+                ])
 
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
     def test_catalog_events_report_their_receiver_interval(self):
