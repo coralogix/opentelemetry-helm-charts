@@ -210,9 +210,6 @@ data:
       resource/db_monitoring_mysql_inventory-mysql:
         attributes:
         - action: upsert
-          key: aws.rds.db_instance_identifier
-          value: inventory-mysql
-        - action: upsert
           key: cloud.account.id
           value: "123456789012"
         - action: upsert
@@ -221,9 +218,6 @@ data:
         - action: upsert
           key: cloud.provider
           value: aws
-        - action: upsert
-          key: cloud.region
-          value: us-east-1
         - action: upsert
           key: cx.db.instance.id
           value: inventory-mysql
@@ -236,6 +230,11 @@ data:
         - action: upsert
           key: server.port
           value: 3306
+      resource/db_monitoring_mysql_inventory-mysql_catalog_identity:
+        attributes:
+        - action: upsert
+          key: cx.db.instance.id
+          value: inventory-mysql
       resource/db_monitoring_mysql_storefront:
         attributes:
         - action: upsert
@@ -337,6 +336,14 @@ data:
           - set(attributes["db.system.version"], attributes["db_version"]) where body
             == "db.instance"
           - set(attributes["db.role"], attributes["db_role"]) where body == "db.instance"
+          - set(attributes["aws.rds.db_instance_identifier"], attributes["rds_instance_identifier"])
+            where body == "db.instance" and attributes["rds_instance_identifier"] != nil
+            and attributes["rds_instance_identifier"] != ""
+          - set(attributes["cloud.region"], attributes["rds_region"]) where body == "db.instance"
+            and attributes["rds_region"] != nil and attributes["rds_region"] != ""
+          - set(attributes["cx.aws.rds.engine"], attributes["rds_engine"]) where body
+            == "db.instance" and attributes["rds_engine"] != nil and attributes["rds_engine"]
+            != ""
           - set(attributes["db.max_connections"], attributes["max_connections"]) where
             body == "db.instance"
           - set(attributes["db.databases"], ParseJSON(attributes["databases"])) where
@@ -355,7 +362,7 @@ data:
             "db.schema"
           - set(attributes["db.schema.variants"], ParseJSON(attributes["schema_variants"]))
             where body == "db.schema"
-          - delete_matching_keys(attributes, "^(db_version|db_role|max_connections|databases|extensions|replication_channels|settings|database_count|variant_count|schema_hash|schema_variants)$")
+          - delete_matching_keys(attributes, "^(db_version|db_role|rds_instance_identifier|rds_region|rds_engine|max_connections|databases|extensions|replication_channels|settings|database_count|variant_count|schema_hash|schema_variants)$")
       transform/db_monitoring_mysql_inventory-mysql_catalog_interval:
         log_statements:
         - context: log
@@ -677,6 +684,9 @@ data:
           - attribute_columns:
             - db_version
             - db_role
+            - rds_instance_identifier
+            - rds_region
+            - rds_engine
             - max_connections
             - databases
             - extensions
@@ -684,9 +694,19 @@ data:
             - settings
             body_column: state_kind
           sql: |
+            WITH aws_identity AS (
+              SELECT MAX(CASE WHEN VARIABLE_NAME = 'aurora_server_id' THEN NULLIF(VARIABLE_VALUE, '') END) AS instance_id,
+                     COUNT(*) > 0 AS is_aurora
+              FROM performance_schema.global_variables
+              WHERE VARIABLE_NAME IN ('aurora_server_id', 'aurora_version')
+            )
             SELECT 'db.instance' AS state_kind,
                    @@version AS db_version,
                    IF(@@super_read_only OR @@read_only, 'replica', 'primary') AS db_role,
+                   COALESCE(aws_identity.instance_id, 'inventory-mysql') AS rds_instance_identifier,
+                   'us-east-1' AS rds_region,
+                   CASE WHEN aws_identity.is_aurora THEN 'aurora-mysql'
+                        ELSE 'mysql' END AS rds_engine,
                    CAST(@@max_connections AS CHAR) AS max_connections,
                    (SELECT CONCAT('[', COALESCE(GROUP_CONCAT(JSON_QUOTE(SCHEMA_NAME) ORDER BY SCHEMA_NAME), ''), ']')
                     FROM information_schema.SCHEMATA
@@ -709,6 +729,7 @@ data:
                     JOIN performance_schema.variables_info i ON i.VARIABLE_NAME = g.VARIABLE_NAME
                     LEFT JOIN performance_schema.persisted_variables p ON p.VARIABLE_NAME = g.VARIABLE_NAME
                     WHERE g.VARIABLE_NAME NOT IN ('gtid_executed', 'gtid_purged', 'gtid_owned')) AS settings
+            FROM aws_identity
         username: otel_catalog
       sql_query/db_monitoring_mysql_inventory-mysql_health:
         additional_params:
@@ -946,6 +967,9 @@ data:
           - attribute_columns:
             - db_version
             - db_role
+            - rds_instance_identifier
+            - rds_region
+            - rds_engine
             - max_connections
             - databases
             - extensions
@@ -956,6 +980,9 @@ data:
             SELECT 'db.instance' AS state_kind,
                    @@version AS db_version,
                    IF(@@super_read_only OR @@read_only, 'replica', 'primary') AS db_role,
+                   '' AS rds_instance_identifier,
+                   '' AS rds_region,
+                   '' AS rds_engine,
                    CAST(@@max_connections AS CHAR) AS max_connections,
                    (SELECT CONCAT('[', COALESCE(GROUP_CONCAT(JSON_QUOTE(SCHEMA_NAME) ORDER BY SCHEMA_NAME), ''), ']')
                     FROM information_schema.SCHEMATA
@@ -1209,6 +1236,7 @@ data:
           processors:
           - memory_limiter
           - resource/db_monitoring_mysql_inventory-mysql
+          - resource/db_monitoring_mysql_inventory-mysql_catalog_identity
           - transform/db_monitoring_mysql_catalog
           - transform/db_monitoring_mysql_inventory-mysql_catalog_interval
           receivers:
