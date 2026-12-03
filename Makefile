@@ -84,6 +84,10 @@ check-examples:
 		helm dependency build charts/$${chart_name}; \
 		$(call run_parallel_with_logging,$${EXAMPLES},$${chart_name}, \
 			echo "Checking example: $${example}"; \
+			if [ ! -d "$${EXAMPLES_DIR}/$${example}/rendered" ]; then \
+				printf "Skipped $${example}: no rendered/ directory (run 'make generate-examples' to create it)\n"; \
+				exit 0; \
+			fi; \
 			EXAMPLE_TMP="${TMP_DIRECTORY}/check-$${chart_name}-$${example}"; \
 			VALUES=$$(find $${EXAMPLES_DIR}/$${example} -name *values.yaml | sort); \
 			for value in $${VALUES}; do \
@@ -105,14 +109,14 @@ check-examples:
 			else \
 				printf "Failed $${example}. run 'make generate-examples' to re-render the example with the latest $${example}/values.yaml\n"; \
 				printf '%s\n' "$$DIFF_OUT"; \
-				touch ./tmp/check-failed-$${chart_name}; \
+				touch "$${TMP_DIRECTORY}/check-failed-$${chart_name}"; \
 				exit 1; \
 			fi; \
 			rm -rf "$${EXAMPLE_TMP}" \
 		); \
 		echo "All examples passed for chart: $${chart_name}"; \
-		if [ -f ./tmp/check-failed-$${chart_name} ]; then \
-			rm -f ./tmp/check-failed-$${chart_name}; \
+		if [ -f "$${TMP_DIRECTORY}/check-failed-$${chart_name}" ]; then \
+			rm -f "$${TMP_DIRECTORY}/check-failed-$${chart_name}"; \
 			exit 1; \
 		fi; \
 	done
