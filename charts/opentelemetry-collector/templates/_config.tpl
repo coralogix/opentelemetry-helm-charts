@@ -333,6 +333,7 @@ Build config file for daemonset OpenTelemetry Collector
 {{- end }}
 {{- $config = (include "opentelemetry-collector.applyRoutingProcessorAsLast" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- $config = (include "opentelemetry-collector.applyMemoryLimiterProcessorAsFirst" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- $config = (include "opentelemetry-collector.assertProfilesExporter" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- $config = (include "opentelemetry-collector.removeEmptyPipelines" (dict "config" $config) | fromYaml) }}
 {{- $supervisorEnabled := and (.Values.presets.fleetManagement.enabled) (.Values.presets.fleetManagement.supervisor.enabled) }}
 {{- if and ($supervisorEnabled) (.Values.presets.fleetManagement.supervisor.minimalCollectorConfig) }}
@@ -513,6 +514,7 @@ Build config file for deployment OpenTelemetry Collector
 {{- end }}
 {{- $config = (include "opentelemetry-collector.applyRoutingProcessorAsLast" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- $config = (include "opentelemetry-collector.applyMemoryLimiterProcessorAsFirst" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- $config = (include "opentelemetry-collector.assertProfilesExporter" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- $config = (include "opentelemetry-collector.removeEmptyPipelines" (dict "config" $config) | fromYaml) }}
 {{- $supervisorEnabled := and (.Values.presets.fleetManagement.enabled) (.Values.presets.fleetManagement.supervisor.enabled) }}
 {{- if and ($supervisorEnabled) (.Values.presets.fleetManagement.supervisor.minimalCollectorConfig) }}
@@ -525,6 +527,16 @@ Build config file for deployment OpenTelemetry Collector
 {{- end }}
 
 {{/* Remove pipelines with no input or output after all presets and extraConfig are applied. */}}
+{{- define "opentelemetry-collector.assertProfilesExporter" -}}
+{{- if and .Values.Values.presets.profilesAnnotationFilter.enabled .Values.Values.presets.profilesCollection.enabled }}
+{{- $profilesPipeline := index .config.service.pipelines "profiles" }}
+{{- if or (not $profilesPipeline) (not (index $profilesPipeline "exporters")) }}
+{{- fail "[ERROR] presets.profilesAnnotationFilter: the profiles pipeline has no exporter. Enable an exporter for the profiles signal (e.g. presets.coralogixExporter with profiles in its pipelines), otherwise the filter would be silently dropped" }}
+{{- end }}
+{{- end }}
+{{- .config | toYaml }}
+{{- end }}
+
 {{- define "opentelemetry-collector.removeEmptyPipelines" -}}
 {{- $config := deepCopy .config -}}
 {{- if and $config.service $config.service.pipelines }}
@@ -1019,7 +1031,7 @@ entries, then the filter's matched annotations — deduped by tag_name, first en
 {{- define "opentelemetry-collector.applyProfilesAnnotationFilterConfig" -}}
 {{- $filter := .Values.Values.presets.profilesAnnotationFilter }}
 {{- if not (has $filter.mode (list "include" "exclude")) }}
-{{- fail (printf "presets.profilesAnnotationFilter.mode must be \"include\" or \"exclude\", got %q" $filter.mode) }}
+{{- fail (printf "[ERROR] presets.profilesAnnotationFilter.mode must be \"include\" or \"exclude\", got %q" $filter.mode) }}
 {{- end }}
 {{- if not .Values.Values.presets.profilesK8sAttributes.enabled }}
 {{- fail "[ERROR] presets.profilesAnnotationFilter requires presets.profilesK8sAttributes.enabled, which extracts the Pod annotations it matches on" }}
@@ -1027,6 +1039,7 @@ entries, then the filter's matched annotations — deduped by tag_name, first en
 {{- if not .Values.Values.presets.profilesCollection.enabled }}
 {{- fail "[ERROR] presets.profilesAnnotationFilter requires presets.profilesCollection.enabled, which creates the profiles pipeline" }}
 {{- end }}
+
 {{- $k8sattributes := index .config.processors "k8sattributes/profiles" }}
 {{- $userExtractAnnotations := list }}
 {{- if and $k8sattributes $k8sattributes.extract }}

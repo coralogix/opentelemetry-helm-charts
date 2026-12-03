@@ -8,6 +8,13 @@ presets:
   profilesAnnotationFilter:
     enabled: true
     mode: include
+  metadata:
+    enabled: true
+    clusterName: "ci-test"
+  coralogixExporter:
+    enabled: true
+    pipelines: ["profiles"]
+    domain: "localhost:4317"
 
 resources:
   limits:

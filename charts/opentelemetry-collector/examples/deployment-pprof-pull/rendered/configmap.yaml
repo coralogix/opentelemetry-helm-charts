@@ -290,7 +290,6 @@ data:
           - coralogix
           processors:
           - memory_limiter
-          - resource/metadata
           - k8s_attributes/profiles
           - transform/profiles
           receivers:
