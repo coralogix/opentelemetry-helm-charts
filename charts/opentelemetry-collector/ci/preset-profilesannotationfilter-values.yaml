@@ -1,0 +1,15 @@
+mode: daemonset
+
+presets:
+  profilesCollection:
+    enabled: true
+  profilesK8sAttributes:
+    enabled: true
+  profilesAnnotationFilter:
+    enabled: true
+    mode: include
+
+resources:
+  limits:
+    cpu: 100m
+    memory: 200M
