@@ -1,0 +1,11 @@
+config:
+  processors:
+    k8sattributes/profiles:
+      extract:
+        annotations:
+        - from: resource
+          key: x
+          tag_name: k8s.annotation.profiling.coralogix.com/enabled
+presets:
+  profilesAnnotationFilter:
+    enabled: true

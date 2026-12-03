@@ -1,0 +1,7 @@
+presets:
+  profilesAnnotationFilter:
+    enabled: true
+  profilesK8sAttributes:
+    serviceAnnotations:
+    - key: y
+      tag_name: x

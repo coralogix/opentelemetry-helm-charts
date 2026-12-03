@@ -575,6 +575,10 @@ presets:
     # Flipping this on activates controllerManager + scheduler + proxy + dns. etcd stays opt-in.
     enabled: false
     scrapeInterval: 30s
+    # When true (default), maps raw Prometheus labels on control-plane metrics to OpenTelemetry
+    # semantic conventions (e.g. namespace -> k8s.namespace.name, pod -> k8s.pod.name). Set false
+    # to keep the raw Prometheus label names.
+    semconv: true
     # Note: service.instance.id is `127.0.0.1:<port>` on every node for the loopback components. To tell nodes apart
     # in a backend, enable `presets.kubernetesAttributes` (k8s.node.name) or use k8s.pod.* instead.
     # Labels: component=kube-controller-manager + tier=control-plane (kubeadm) or k8s-app=kube-controller-manager (kops).
@@ -769,6 +773,18 @@ presets:
     routingKey: "traceID"
     # DNS hostname that will resolve to all IP addresses of the target.
     hostname: ""
+    # Sending queue for the load-balancing exporter, before routing to backends.
+    sendingQueue:
+      enabled: true
+      numConsumers: 20
+      sizer: bytes
+      queueSize: 314572800  # 300 MiB
+      # Use batch: null to keep the queue without batching.
+      batch:
+        sizer: bytes
+        minSize: 1048576  # 1 MiB
+        maxSize: 2097152  # 2 MiB
+        flushTimeout: 250ms
     # Use Kubernetes service resolver instead of DNS when enabled.
     k8s:
       enabled: false
@@ -874,6 +890,18 @@ presets:
     #   tls:
     #     insecure: true
     tls: {}
+    # Sending queue for the OTLP exporter.
+    sendingQueue:
+      enabled: true
+      numConsumers: 10
+      sizer: bytes
+      queueSize: 209715200  # 200 MiB
+      # Use batch: null to keep the queue without batching.
+      batch:
+        sizer: bytes
+        minSize: 1048576  # 1 MiB
+        maxSize: 2097152  # 2 MiB
+        flushTimeout: 250ms
 
   # Configures grouping spans into transactions and enabling Coralogix transaction processor.
   transactions:
@@ -1377,7 +1405,7 @@ presets:
       blockProfileFraction: 0
       mutexProfileFraction: 0
 
-  # Configuration for the batch processor.
+  # Deprecated. Accepted for compatibility. When enabled, Helm prints migration instructions.
   batch:
     enabled: false
     sendBatchSize: 1024

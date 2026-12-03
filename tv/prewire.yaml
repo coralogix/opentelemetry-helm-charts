@@ -1,0 +1,13 @@
+config:
+  processors:
+    filter/profiles_annotations:
+      error_mode: propagate
+  service:
+    pipelines:
+      profiles:
+        processors:
+        - memory_limiter
+        - filter/profiles_annotations
+presets:
+  profilesAnnotationFilter:
+    enabled: true

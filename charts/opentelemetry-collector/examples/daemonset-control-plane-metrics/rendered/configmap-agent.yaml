@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.143.11
+    helm.sh/chart: opentelemetry-collector-0.143.13
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -29,6 +29,41 @@ data:
         check_interval: 5s
         limit_percentage: 80
         spike_limit_percentage: 25
+      transform/control_plane_metrics:
+        error_mode: ignore
+        metric_statements:
+        - context: datapoint
+          statements:
+          - set(datapoint.attributes["k8s.container.name"], datapoint.attributes["container"])
+            where IsMatch(resource.attributes["service.name"], "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+            and datapoint.attributes["container"] != nil
+          - delete_key(datapoint.attributes, "container") where IsMatch(resource.attributes["service.name"],
+            "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+          - set(datapoint.attributes["k8s.namespace.name"], datapoint.attributes["namespace"])
+            where IsMatch(resource.attributes["service.name"], "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+            and datapoint.attributes["namespace"] != nil
+          - delete_key(datapoint.attributes, "namespace") where IsMatch(resource.attributes["service.name"],
+            "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+          - set(datapoint.attributes["k8s.node.name"], datapoint.attributes["node"]) where
+            IsMatch(resource.attributes["service.name"], "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+            and datapoint.attributes["node"] != nil
+          - delete_key(datapoint.attributes, "node") where IsMatch(resource.attributes["service.name"],
+            "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+          - set(datapoint.attributes["k8s.persistentvolumeclaim.name"], datapoint.attributes["persistentvolumeclaim"])
+            where IsMatch(resource.attributes["service.name"], "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+            and datapoint.attributes["persistentvolumeclaim"] != nil
+          - delete_key(datapoint.attributes, "persistentvolumeclaim") where IsMatch(resource.attributes["service.name"],
+            "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+          - set(datapoint.attributes["k8s.pod.name"], datapoint.attributes["pod"]) where
+            IsMatch(resource.attributes["service.name"], "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+            and datapoint.attributes["pod"] != nil
+          - delete_key(datapoint.attributes, "pod") where IsMatch(resource.attributes["service.name"],
+            "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+          - set(datapoint.attributes["k8s.pod.uid"], datapoint.attributes["uid"]) where
+            IsMatch(resource.attributes["service.name"], "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
+            and datapoint.attributes["uid"] != nil
+          - delete_key(datapoint.attributes, "uid") where IsMatch(resource.attributes["service.name"],
+            "^kubernetes-(controller-manager|scheduler|proxy|coredns|node-local-dns|etcd)$")
       transform/prometheus:
         error_mode: ignore
         metric_statements:
@@ -239,6 +274,7 @@ data:
           - debug
           processors:
           - memory_limiter
+          - transform/control_plane_metrics
           - transform/prometheus
           receivers:
           - receiver_creator/control_plane

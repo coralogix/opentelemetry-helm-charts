@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.143.11
+    helm.sh/chart: opentelemetry-collector-0.143.13
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -27,14 +27,20 @@ data:
             port: 4317
             service_name: otel-gateway
         routing_key: traceID
+        sending_queue:
+          batch:
+            flush_timeout: 250ms
+            max_size: 2097152
+            min_size: 1048576
+            sizer: bytes
+          enabled: true
+          num_consumers: 20
+          queue_size: 314572800
+          sizer: bytes
     extensions:
       health_check:
         endpoint: ${env:MY_POD_IP}:13133
     processors:
-      batch:
-        send_batch_max_size: 2048
-        send_batch_size: 1024
-        timeout: 1s
       memory_limiter:
         check_interval: 5s
         limit_percentage: 80
@@ -127,7 +133,6 @@ data:
           - debug
           processors:
           - memory_limiter
-          - batch
           receivers:
           - otlp
         metrics:
@@ -136,7 +141,6 @@ data:
           processors:
           - memory_limiter
           - transform/prometheus
-          - batch
           receivers:
           - prometheus
           - otlp
@@ -146,7 +150,6 @@ data:
           - loadbalancing
           processors:
           - memory_limiter
-          - batch
           receivers:
           - otlp
       telemetry:
