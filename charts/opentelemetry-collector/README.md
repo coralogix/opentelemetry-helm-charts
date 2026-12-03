@@ -982,6 +982,63 @@ presets:
     enabled: true
 ```
 
+Configure the receiving agent with a profiles pipeline, Kubernetes profile
+enrichment, and the OTLP receiver:
+
+```yaml
+mode: daemonset
+
+presets:
+  profilesCollection:
+    enabled: true
+  otlpReceiver:
+    enabled: true
+```
+
+### Configuration for the profiles annotation filter preset
+
+The `presets.profilesAnnotationFilter` preset selects which workloads are
+profiled, based on the Kubernetes Pod annotations extracted onto each
+profile. Two modes:
+
+- `include` (default) — only Pods carrying **every** configured annotation
+  are profiled (opt-in). With the default annotations, a Pod must carry
+  `profiling.coralogix.com/enabled: "true"` to be profiled.
+- `exclude` — Pods carrying **any** of the annotations are dropped
+  (opt-out). With the default annotations, a Pod carrying
+  `profiling.coralogix.com/enabled: "false"` is not profiled; everything
+  else passes.
+
+Every condition is scoped to the eBPF profiler's instrumentation scope
+(`go.opentelemetry.io/ebpf-profiler` by default, configurable via
+`scopeName`), so profiles from SDK profilers on the same pipeline are never
+filtered. A Pod missing the annotation never matches: in `include` mode its
+profiles are dropped (only annotated Pods are profiled), and in `exclude`
+mode its profiles are kept (only annotated-`false` Pods are dropped).
+
+Requires `presets.profilesCollection.enabled: true` and
+`presets.profilesK8sAttributes.enabled: true` (both enforced with a render
+error). The filter is appended last on the profiles pipeline, after
+Kubernetes enrichment.
+
+```yaml
+mode: daemonset
+presets:
+  profilesCollection:
+    enabled: true
+  profilesK8sAttributes:
+    enabled: true
+  profilesAnnotationFilter:
+    enabled: true
+    mode: include
+    annotations:
+      profiling.coralogix.com/enabled: "true"
+  coralogixExporter:
+    enabled: true
+    pipelines: ["profiles"]
+    domain: <your-domain>.coralogix.com
+```
+
 ### Configuration for standalone distribution
 
 The standalone distribution is intended for Linux hosts where the collector runs without

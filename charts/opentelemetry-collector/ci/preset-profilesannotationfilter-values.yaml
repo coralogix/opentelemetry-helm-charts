@@ -1,0 +1,22 @@
+mode: daemonset
+
+presets:
+  profilesCollection:
+    enabled: true
+  profilesK8sAttributes:
+    enabled: true
+  profilesAnnotationFilter:
+    enabled: true
+    mode: include
+  metadata:
+    enabled: true
+    clusterName: "ci-test"
+  coralogixExporter:
+    enabled: true
+    pipelines: ["profiles"]
+    domain: "localhost:4317"
+
+resources:
+  limits:
+    cpu: 100m
+    memory: 200M
