@@ -4,13 +4,9 @@
 
 ### v0.144.0 / 2026-12-03
 
-- [Change] Enable query samples, top queries with estimated plans, and catalog snapshots by default for PostgreSQL and MySQL monitoring targets. Enable PostgreSQL activity snapshots by default. Server log collection stays opt-in.
-- [Feat] Discover the instance identifier and AWS region for IAM-authenticated RDS and Aurora PostgreSQL catalog snapshots.
-- [Fix] Use one endpoint-derived ID for instance and schema catalog records on IAM-authenticated direct RDS and Aurora PostgreSQL endpoints. Fall back to the configured target ID for other endpoints.
-- [Feat] Default the cloud provider and platform for RDS and Aurora PostgreSQL targets.
-- [Feat] Identify the AWS engine on PostgreSQL instance catalog records. Use resource attributes as fallbacks for the discovered engine, instance ID, and region.
+- [Change] Enable query samples, top queries with estimated plans, and catalog snapshots by default for PostgreSQL and MySQL. PostgreSQL also enables activity snapshots and shows idle sessions for one collection interval after they become idle. Server logs are opt-in.
+- [Feat] Default the cloud provider and platform for RDS and Aurora on PostgreSQL and MySQL. With IAM auth, discover the AWS instance ID, engine, and region for instance catalog records, with fallbacks in `resourceAttributes`. Link instance and schema records using the direct endpoint ID or `instanceId`.
 - [Feat] Report client connections with `database`, `user`, and `state` labels in `db.server.connection.count` for PostgreSQL and MySQL.
-- [Change] Keep PostgreSQL idle session snapshots for one activity collection window after the session becomes idle.
 
 ### v0.143.13 / 2026-12-03
 
