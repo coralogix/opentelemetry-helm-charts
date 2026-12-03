@@ -6,7 +6,7 @@ metadata:
   name: cx-otel-collector-monitor
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.144.0
+    helm.sh/chart: opentelemetry-collector-0.143.14
     app.kubernetes.io/name: cx-otel-collector-monitor
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -24,7 +24,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 5ce0b9ebfe8372176d832d23fd21c99d33b08f2f6e750a7bf93fae6f449d0ca3
+        checksum/config: c280791176c22348a2db7da7e0e90bd795b4af350d88594a440c9131541f81d6
         
       labels:
         app.kubernetes.io/name: cx-otel-collector-monitor

@@ -30,7 +30,7 @@ For an in-depth walk through getting started in Kubernetes using this helm chart
 
 See [UPGRADING.md](UPGRADING.md).
 
-Starting with `0.144.0`, DB monitoring targets also collect query samples, top
+Starting with `0.143.14`, DB monitoring targets also collect query samples, top
 queries, catalog snapshots, and PostgreSQL activity snapshots by default. To
 keep a metrics-only target, set `querySamples.enabled`, `topQueries.enabled`,
 and `catalog.enabled` to `false` on that target. For PostgreSQL, also set

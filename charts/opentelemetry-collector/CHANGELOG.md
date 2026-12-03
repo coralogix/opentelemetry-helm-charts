@@ -2,7 +2,7 @@
 
 ## OpenTelemetry Collector
 
-### v0.144.0 / 2026-12-03
+### v0.143.14 / 2026-12-03
 
 - [Change] Enable query samples, top queries with estimated plans, and catalog snapshots by default for PostgreSQL and MySQL. PostgreSQL also enables activity snapshots and shows idle sessions for one collection interval after they become idle. Server logs are opt-in.
 - [Feat] Default the cloud provider and platform for RDS and Aurora on PostgreSQL and MySQL. With IAM auth, discover the AWS instance ID, engine, and region for instance catalog records, with fallbacks in `resourceAttributes`. Link instance and schema records using the direct endpoint ID or `instanceId`.
