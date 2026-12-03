@@ -933,9 +933,11 @@ processors:
 {{- define "opentelemetry-collector.applyProfilesConfig" -}}
 {{- $config := mustMergeOverwrite (include "opentelemetry-collector.profilesCollectionConfig" .Values | fromYaml) .config }}
 {{- $metadataEnabled := and (hasKey .Values.Values.presets "metadata") .Values.Values.presets.metadata.enabled }}
-{{- if not $metadataEnabled }}
-{{- /* metadata preset off: its resource/metadata processor is undefined, so drop it from
-       the profiles pipeline (cluster/integration tagging only appears with the preset on) */}}
+{{- $userDefinesMetadata := and (hasKey .config.processors "resource/metadata") (index .config.processors "resource/metadata") }}
+{{- /* drop the preset-injected resource/metadata reference only when the metadata preset is off
+       AND the user has not explicitly configured their own resource/metadata processor
+       (user configuration wins over preset defaults) */}}
+{{- if and (not $metadataEnabled) (not $userDefinesMetadata) }}
 {{- $pp := $config.service.pipelines.profiles }}
 {{- $_ := set $pp "processors" (without ($pp.processors | default (list)) "resource/metadata") }}
 {{- end }}
@@ -978,13 +980,14 @@ processors:
     profiles:
       profile:
         {{- range $key, $value := $annotations }}
-        {{- $attribute := printf "k8s.annotation.%s" $key }}
+        {{- /* escape embedded double quotes so the values stay valid inside OTTL string literals */}}
+        {{- $scopeName := $filter.scopeName | replace "\"" "\\\"" }}
+        {{- $attribute := printf "k8s.annotation.%s" $key | replace "\"" "\\\"" }}
+        {{- $escapedValue := $value | replace "\"" "\\\"" }}
         {{- if eq $filter.mode "include" }}
-        {{- $condition := printf "instrumentation_scope.name == %s and resource.attributes[%s] != %s" ($filter.scopeName | quote) ($attribute | quote) ($value | quote) }}
-        - {{ $condition | quote }}
+        - "instrumentation_scope.name == \"{{ $scopeName }}\" and resource.attributes[\"{{ $attribute }}\"] != \"{{ $escapedValue }}\""
         {{- else }}
-        {{- $condition := printf "instrumentation_scope.name == %s and resource.attributes[%s] == %s" ($filter.scopeName | quote) ($attribute | quote) ($value | quote) }}
-        - {{ $condition | quote }}
+        - "instrumentation_scope.name == {{ $filter.scopeName }} and resource.attributes[{{ $attribute }}] == {{ $escapedValue }}"
         {{- end }}
         {{- end }}
 {{- end }}
