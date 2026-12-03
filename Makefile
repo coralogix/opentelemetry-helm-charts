@@ -9,15 +9,17 @@ define run_parallel_with_logging
 	FAILED=0; \
 	EXAMPLE_ORDER=""; \
 	RCDIR=$(TMP_DIRECTORY)/rc-$(2); \
+	SPAWNED=0; \
 	mkdir -p $(TMP_DIRECTORY)/logs "$$RCDIR"; \
 	for example in $(1); do \
 		EXAMPLE_ORDER="$${EXAMPLE_ORDER} $${example}"; \
+		SPAWNED=$$((SPAWNED + 1)); \
 		{ \
 			LOG_FILE="$(TMP_DIRECTORY)/logs/$(2)-$${example}.log"; \
 			( $(3) ) > "$${LOG_FILE}" 2>&1; \
 			echo $$? > "$$RCDIR/$${example}.rc"; \
 		} & \
-		while [ $$(jobs -r | wc -l) -ge $(MAX_PARALLEL_EXAMPLES) ]; do \
+		while [ "$$((SPAWNED - $$(find "$$RCDIR" -name '*.rc' | wc -l)))" -ge $(MAX_PARALLEL_EXAMPLES) ]; do \
 			sleep 0.5; \
 		done; \
 	done; \
