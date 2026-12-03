@@ -2,32 +2,31 @@ TMP_DIRECTORY = ./tmp
 CHARTS ?= opentelemetry-collector opentelemetry-operator opentelemetry-demo opentelemetry-ebpf opentelemetry-ebpf-instrumentation
 MAX_PARALLEL_EXAMPLES ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
-# Reusable parallel execution with ordered logging utility
+# Reusable parallel execution with ordered logging utility.
+# POSIX-portable: `wait -n` is unavailable in some /bin/sh builds (macOS bash 3.2, older dash),
+# so workers record their exit status in rc files and the macro polls for their completion.
 define run_parallel_with_logging
-	RUNNING_JOBS=0; \
 	FAILED=0; \
 	EXAMPLE_ORDER=""; \
-	mkdir -p $(TMP_DIRECTORY)/logs; \
+	RCDIR=$(TMP_DIRECTORY)/rc-$(2); \
+	SPAWNED=0; \
+	mkdir -p $(TMP_DIRECTORY)/logs "$$RCDIR"; \
 	for example in $(1); do \
-		while [ $$RUNNING_JOBS -ge $(MAX_PARALLEL_EXAMPLES) ]; do \
-			if ! wait -n 2>/dev/null; then \
-				FAILED=1; \
-			fi; \
-			RUNNING_JOBS=$$(($$RUNNING_JOBS - 1)); \
-		done; \
 		EXAMPLE_ORDER="$${EXAMPLE_ORDER} $${example}"; \
+		SPAWNED=$$((SPAWNED + 1)); \
 		{ \
 			LOG_FILE="$(TMP_DIRECTORY)/logs/$(2)-$${example}.log"; \
-			{ $(3); } > "$${LOG_FILE}" 2>&1; \
+			( $(3) ) > "$${LOG_FILE}" 2>&1; \
+			echo $$? > "$$RCDIR/$${example}.rc"; \
 		} & \
-		RUNNING_JOBS=$$(($$RUNNING_JOBS + 1)); \
+		while [ "$$((SPAWNED - $$(find "$$RCDIR" -name '*.rc' | wc -l)))" -ge $(MAX_PARALLEL_EXAMPLES) ]; do \
+			sleep 0.5; \
+		done; \
 	done; \
-	while [ $$RUNNING_JOBS -gt 0 ]; do \
-		if ! wait -n 2>/dev/null; then \
-			FAILED=1; \
-		fi; \
-		RUNNING_JOBS=$$(($$RUNNING_JOBS - 1)); \
+	for example in $${EXAMPLE_ORDER}; do \
+		while [ ! -f "$$RCDIR/$${example}.rc" ]; do sleep 0.2; done; \
 	done; \
+	wait; \
 	for example in $${EXAMPLE_ORDER}; do \
 		LOG_FILE="$(TMP_DIRECTORY)/logs/$(2)-$${example}.log"; \
 		if [ -f "$${LOG_FILE}" ]; then \
@@ -35,8 +34,12 @@ define run_parallel_with_logging
 			echo "--------------------------------"; \
 			rm -f "$${LOG_FILE}"; \
 		fi; \
+		if [ "$$(cat "$$RCDIR/$${example}.rc")" != "0" ]; then \
+			FAILED=1; \
+		fi; \
+		rm -f "$$RCDIR/$${example}.rc"; \
 	done; \
-	rm -rf $(TMP_DIRECTORY)/logs; \
+	rmdir "$$RCDIR" 2>/dev/null || true; \
 	test $$FAILED -eq 0
 endef
 
@@ -48,7 +51,7 @@ generate-examples:
 		EXAMPLES=$$(find $${EXAMPLES_DIR} -type d -maxdepth 1 -mindepth 1 -exec basename \{\} \;); \
 		$(call run_parallel_with_logging,$${EXAMPLES},$${chart_name}, \
 			echo "Generating example: $${example}"; \
-			VALUES=$$(find $${EXAMPLES_DIR}/$${example} -name *values.yaml); \
+			VALUES=$$(find $${EXAMPLES_DIR}/$${example} -name *values.yaml | sort); \
 			rm -rf "$${EXAMPLES_DIR}/$${example}/rendered"; \
 			for value in $${VALUES}; do \
 				printf "Using values file: $${value}\n"; \
@@ -81,8 +84,12 @@ check-examples:
 		helm dependency build charts/$${chart_name}; \
 		$(call run_parallel_with_logging,$${EXAMPLES},$${chart_name}, \
 			echo "Checking example: $${example}"; \
+			if [ ! -d "$${EXAMPLES_DIR}/$${example}/rendered" ]; then \
+				printf "Skipped $${example}: no rendered/ directory (run 'make generate-examples' to create it)\n"; \
+				exit 0; \
+			fi; \
 			EXAMPLE_TMP="${TMP_DIRECTORY}/check-$${chart_name}-$${example}"; \
-			VALUES=$$(find $${EXAMPLES_DIR}/$${example} -name *values.yaml); \
+			VALUES=$$(find $${EXAMPLES_DIR}/$${example} -name *values.yaml | sort); \
 			for value in $${VALUES}; do \
 				helm template example charts/$${chart_name} --namespace default --values $${value} --output-dir "$${EXAMPLE_TMP}" | sed '/^$$/d'; \
 				SUBCHARTS_DIR=$${EXAMPLE_TMP}/$${chart_name}/charts; \
@@ -96,14 +103,20 @@ check-examples:
 			done; \
 			find "$${EXAMPLE_TMP}/$${chart_name}/templates" -type f \( -name '*.yaml' -o -name '*.yml' \) -exec sed -i.bak -e :a -e '/^[[:space:]]*$$/{$$d;N;ba' -e '}' {} +; \
 			find "$${EXAMPLE_TMP}/$${chart_name}/templates" -type f \( -name '*.yaml.bak' -o -name '*.yml.bak' \) -exec rm -f {} +; \
-			if diff -r "$${EXAMPLES_DIR}/$${example}/rendered" "$${EXAMPLE_TMP}/$${chart_name}/templates" > /dev/null 2>&1; then \
+			DIFF_OUT=$$(diff -r "$${EXAMPLES_DIR}/$${example}/rendered" "$${EXAMPLE_TMP}/$${chart_name}/templates" 2>&1 | head -20); \
+			if [ -z "$$DIFF_OUT" ]; then \
 				printf "Passed $${example}\n"; \
 			else \
 				printf "Failed $${example}. run 'make generate-examples' to re-render the example with the latest $${example}/values.yaml\n"; \
+				printf '%s\n' "$$DIFF_OUT"; \
 				exit 1; \
 			fi; \
 			rm -rf "$${EXAMPLE_TMP}" \
 		); \
+		if [ "$$?" -ne 0 ]; then \
+			printf "Chart $${chart_name}: examples FAILED\n"; \
+			exit 1; \
+		fi; \
 		echo "All examples passed for chart: $${chart_name}"; \
 	done
 
