@@ -11,10 +11,10 @@
     "receivers" dict
     "tls" (dict "insecure" false "insecure_skip_verify" false)
     "metrics" (dict "enabled" true)
-    "querySamples" (dict "enabled" false)
-    "activitySnapshots" (dict "enabled" false)
-    "topQueries" (dict "enabled" false)
-    "catalog" (dict "enabled" false)
+    "querySamples" (dict "enabled" true)
+    "activitySnapshots" (dict "enabled" true)
+    "topQueries" (dict "enabled" true)
+    "catalog" (dict "enabled" true)
     "rdsLogs" (dict "enabled" false)
 }}
 {{- range $target := $root.Values.presets.dbMonitoring.postgresql }}
@@ -28,7 +28,11 @@
 {{- continue }}
 {{- end }}
 {{- $resourceAttributes := $target.resourceAttributes | default dict }}
-{{- $rds := or $target.rdsLogs.enabled (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch "\\.rds\\.amazonaws\\.com(\\.cn)?\\.?$" $target.host) }}
+{{- $endpoint := trimSuffix "." (lower $target.host) }}
+{{- $rds := or $target.rdsLogs.enabled (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
+{{- if $rds }}
+{{- $resourceAttributes = mustMergeOverwrite (dict "cloud.provider" "aws" "cloud.platform" "aws_rds") $resourceAttributes }}
+{{- end }}
 {{- $intervals := dict }}
 {{- $interval := $target.collectionInterval | default "60s" }}
 {{- if $target.metrics.enabled }}
@@ -170,7 +174,12 @@
 {{- end }}
 {{- if $target.activitySnapshots.enabled }}
 {{- $receiver := printf "sql_query/%s_activity" $id }}
-{{- $_ := set $generated.receivers $receiver (mustMergeOverwrite (deepCopy $postgresql.receivers.activity) $sql $options.activitySnapshots) }}
+{{- $activity := mustMergeOverwrite (deepCopy $postgresql.receivers.activity) $sql $options.activitySnapshots }}
+{{- $interval := dig $receiver "collection_interval" $activity.collection_interval ($config.receivers | default dict) }}
+{{- $intervalLiteral := $interval | toString | replace "\\" "\\\\" | replace "'" "''" | squote }}
+{{- $query := first $activity.queries }}
+{{- $_ := set $query "sql" (tpl $query.sql (dict "Template" $root.Template "activityInterval" $intervalLiteral)) }}
+{{- $_ := set $generated.receivers $receiver $activity }}
 {{- $prepare := "transform/db_monitoring_activity" }}
 {{- $redact := "redaction/db_monitoring_activity" }}
 {{- $clean := "transform/db_monitoring_activity_clean" }}
@@ -203,13 +212,20 @@
 {{- end }}
 {{- if $target.catalog.enabled }}
 {{- $details := printf "sql_query/%s_details" $id }}
-{{- $_ := set $generated.receivers $details (mustMergeOverwrite (deepCopy $postgresql.receivers.details) $sql $options.details) }}
+{{- $detailsConfig := deepCopy $postgresql.receivers.details }}
+{{- $query := first $detailsConfig.queries }}
+{{- $lookup := include "opentelemetry-collector.dbMonitoringAwsCatalogLookup" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
+{{- $queryContext := merge (dict "Template" $root.Template "awsIdentity" $postgresql.awsIdentity) $lookup }}
+{{- $_ := set $query "sql" (tpl $query.sql $queryContext | trimPrefix "\n") }}
+{{- $_ := set $generated.receivers $details (mustMergeOverwrite $detailsConfig $sql $options.details) }}
 {{- $receivers := list $details }}
 {{- $receiverOverrides := $config.receivers | default dict }}
 {{- $detailsInterval := dig $details "collection_interval" $options.details.collection_interval $receiverOverrides }}
 {{- $setInterval := "set(attributes[\"otel.entity.interval\"], Milliseconds(Duration(%s))) where %s" }}
 {{- $intervalStatements := list (printf $setInterval (toJson $detailsInterval) `body == "db.instance"`) }}
 {{- $schemaDefaults := deepCopy $postgresql.receivers.schema }}
+{{- $schemaQuery := first $schemaDefaults.queries }}
+{{- $_ := set $schemaQuery "sql" (tpl $schemaQuery.sql $queryContext) }}
 {{- if $rds }}
 {{- $_ := set $schemaDefaults "initial_delay" "30s" }}
 {{- end }}
@@ -224,19 +240,53 @@
 {{- $_ := set $generated.processors $catalog $postgresql.processors.catalog }}
 {{- $catalogInterval := printf "transform/%s_catalog_interval" $id }}
 {{- $_ := set $generated.processors $catalogInterval (dict "log_statements" (list (dict "context" "log" "statements" $intervalStatements))) }}
+{{- $catalogProcessors := list "memory_limiter" $identity }}
+{{- with $lookup.endpointInstance }}
+{{- $catalogIdentity := printf "resource/%s_catalog_identity" $id }}
+{{- $_ := set $generated.processors $catalogIdentity (dict "attributes" (list (dict "key" "cx.db.instance.id" "value" . "action" "upsert"))) }}
+{{- $catalogProcessors = append $catalogProcessors $catalogIdentity }}
+{{- end }}
 {{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "kind" "catalog") | fromYamlArray }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity $catalog $catalogInterval) "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (concat $catalogProcessors (list $catalog $catalogInterval)) "exporters" $exporters) }}
 {{- end }}
 {{- end }}
 {{- if $root.Values.presets.dbMonitoring.mysql }}
 {{- $_ := include "opentelemetry-collector.addDbMonitoringMysql" (dict "root" $root "config" $config "generated" $generated) }}
 {{- end }}
 {{- $iamExtensions := keys $generated.extensions | sortAlpha }}
+{{- $databasePipelines := keys $generated.service.pipelines }}
 {{- $result := mustMergeOverwrite $generated $config }}
+{{- range $pipeline := $databasePipelines }}
+{{- $signal := first (splitList "/" $pipeline) }}
+{{- range (get $result.service.pipelines $pipeline | default dict).exporters }}
+{{- $type := first (splitList "/" .) }}
+{{- $settings := get $result.exporters . | default dict }}
+{{- $headers := dict "headers" (dict "cx-source-integration-type" "infra-monitoring-db") }}
+{{- if eq $type "coralogix" }}
+{{- /* Explicit signal endpoints bypass domain settings. */}}
+{{- $_ := set $result.exporters . (mustMergeOverwrite $settings (dict "domain_settings" $headers $signal (deepCopy $headers))) }}
+{{- else if or (has $type (list "otlp" "otlp_grpc" "otlphttp" "otlp_http")) (kindIs "map" (get $settings "headers")) }}
+{{- $_ := set $result.exporters . (mustMergeOverwrite $settings $headers) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if $iamExtensions }}
 {{- $_ := set $result.service "extensions" (concat ($result.service.extensions | default list) $iamExtensions | uniq) }}
 {{- end }}
 {{- $result | toYaml }}
+{{- end }}
+
+{{- define "opentelemetry-collector.dbMonitoringAwsCatalogLookup" -}}
+{{- $lookup := dict "awsIAM" .awsIAM "endpointInstance" "" "endpointRegion" "" }}
+{{- if and .awsIAM (regexMatch `^[a-z0-9-]+\.[a-z0-9-]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` .endpoint) }}
+{{- $labels := splitList "." .endpoint }}
+{{- $_ := set $lookup "endpointRegion" (index $labels 2) }}
+{{- /* Cluster and proxy endpoints have a type prefix in the second label. */}}
+{{- if regexMatch `^[a-z0-9]+$` (index $labels 1) }}
+{{- $_ := set $lookup "endpointInstance" (index $labels 0) }}
+{{- end }}
+{{- end }}
+{{- $lookup | toYaml }}
 {{- end }}
 
 {{- define "opentelemetry-collector.dbMonitoringExporters" -}}

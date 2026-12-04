@@ -37,12 +37,6 @@ presets:
           k8s.cluster.name: production
           k8s.namespace.name: databases
           k8s.statefulset.name: orders-db
-        activitySnapshots:
-          enabled: true
-        topQueries:
-          enabled: true
-        catalog:
-          enabled: true
         receivers:
           schema:
             collectionInterval: 30m
@@ -53,7 +47,7 @@ presets:
         auth:
           aws_iam:
             region: us-east-1
-        # Match the identifier used by the Coralogix RDS integration.
+        # Stable target ID and fallback for catalog records.
         instanceId: inventory
         connectDatabase: inventory
         rdsLogs:
@@ -62,24 +56,17 @@ presets:
           ca_file: /etc/rds-certs/global-bundle.pem
         resourceAttributes:
           deployment.environment.name: production
-          cloud.provider: aws
-          cloud.platform: aws_rds
-          cloud.account.id: "123456789012"
-          cloud.region: us-east-1
-          aws.rds.db_instance_identifier: inventory
-        querySamples:
-          enabled: true
-        activitySnapshots:
-          enabled: true
-        topQueries:
-          enabled: true
-        # RDS targets exclude the logical database rdsadmin by default.
-        # This list replaces the default exclusions for this target.
+          cx.aws.rds.engine: postgres # Catalog fallback for this RDS target.
+        # This list replaces the query user exclusions for this target.
         excludeUsers: [inventory_monitor, otel, rdsadmin, otel_catalog, schema_migrator]
 
 config:
   exporters:
     debug: null
+    coralogix:
+      domain_settings:
+        headers:
+          cx-source-integration-type: infra-monitoring-db
   service:
     pipelines:
       logs:

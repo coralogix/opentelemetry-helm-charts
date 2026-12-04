@@ -146,37 +146,108 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertEqual(config["receivers"][f"postgresql/{PREFIX}orders_metrics"]["endpoint"], "[2001:db8::1]:5432")
         self.assertEqual(config["receivers"][f"sql_query/{PREFIX}orders_health"]["host"], item["host"])
 
-    def test_database_logs_route_each_coralogix_destination_without_changing_normal_logs(self):
-        configured = values(target(catalog={"enabled": True}, topQueries={"enabled": True}))
+    def test_database_pipelines_tag_each_coralogix_destination(self):
+        configured = values(target(rdsLogs={"enabled": True, "region": "eu-west-1"}))
+        configured["presets"]["otlpReceiver"] = {"enabled": False}
         configured["presets"]["coralogixExporter"] = {
             "enabled": True, "domain": "example.com", "privateKey": "${env:CX_KEY}",
             "additionalEndpoints": [{"enabled": True, "name": "secondary", "domain": "other.example.com", "privateKey": "${env:SECOND_KEY}"}],
         }
         config = render(configured)
-        regular = config["service"]["pipelines"]["logs"]["exporters"]
-        catalog = config["service"]["pipelines"][f"logs/{PREFIX}orders_catalog"]["exporters"]
-        queries = config["service"]["pipelines"][f"logs/{PREFIX}orders_queries"]["exporters"]
-        self.assertIn("coralogix", regular)
-        self.assertIn("debug", queries)
-        self.assertIn("debug", catalog)
+        pipelines = config["service"]["pipelines"]
         for source in ["coralogix", "coralogix/secondary"]:
             original = config["exporters"][source]
-            for kind, exporters in [("catalog", catalog), ("queries", queries)]:
-                clone = f"coralogix/{source.split('/')[-1]}_db_monitoring_{kind}"
-                self.assertIn(clone, exporters)
-                self.assertNotIn(source, exporters)
-                self.assertNotIn(clone, regular)
-                settings = config["exporters"][clone]
+            for signal, pipeline, kind in [
+                ("metrics", f"metrics/{PREFIX}orders", "metrics"),
+                ("logs", f"logs/{PREFIX}orders_catalog", "catalog"),
+                ("logs", f"logs/{PREFIX}orders_queries", "queries"),
+                ("logs", f"logs/{PREFIX}orders_activity", "queries"),
+                ("logs", f"logs/{PREFIX}orders_rds_plans", "queries"),
+            ]:
+                exporters = pipelines[pipeline]["exporters"]
+                self.assertIn("debug", exporters)
+                exporter = source if kind == "metrics" else f"coralogix/{source.split('/')[-1]}_db_monitoring_{kind}"
+                self.assertIn(exporter, exporters)
+                if kind == "metrics":
+                    self.assertIn(source, pipelines["metrics"]["exporters"])
+                else:
+                    self.assertNotIn(source, exporters)
+                settings = config["exporters"][exporter]
                 self.assertEqual(settings["domain"], original["domain"])
                 self.assertEqual(settings["private_key"], original["private_key"])
-                self.assertEqual(settings["subsystem_name_attributes"], [])
+                self.assertEqual(settings["domain_settings"]["headers"]["cx-source-integration-type"], "infra-monitoring-db")
+                headers = settings[signal]["headers"]
+                self.assertEqual(headers["cx-source-integration-type"], "infra-monitoring-db")
+                self.assertEqual(headers["X-Coralogix-Distribution"], original[signal]["headers"]["X-Coralogix-Distribution"])
+                if kind != "metrics":
+                    self.assertEqual(settings["subsystem_name_attributes"], [])
                 if kind == "catalog":
-                    self.assertEqual(settings["logs"]["headers"]["x-coralogix-ingress"], "metadata-as-otlp-logs/v1")
+                    self.assertEqual(headers["x-coralogix-ingress"], "metadata-as-otlp-logs/v1")
                     self.assertEqual(settings["application_name_attributes"], [])
-                else:
+                elif kind == "queries":
                     self.assertEqual(settings["subsystem_name"], "postgresql-slow-queries")
                     self.assertEqual(settings["application_name_attributes"], original["application_name_attributes"])
-                    self.assertEqual(settings["logs"], original["logs"])
+                else:
+                    self.assertEqual(settings["subsystem_name"], original["subsystem_name"])
+                    self.assertEqual(settings["subsystem_name_attributes"], original["subsystem_name_attributes"])
+
+    def test_standalone_database_examples_tag_all_exporters(self):
+        for example in ("db-monitoring", "db-monitoring-mysql"):
+            with self.subTest(example=example):
+                settings = yaml.safe_load((CHART / "examples" / example / "values.yaml").read_text())
+                config = render(settings)
+                self.assertIn("coralogix", config["service"]["pipelines"]["metrics"]["exporters"])
+                for name, exporter in config["exporters"].items():
+                    self.assertEqual(exporter.get("domain_settings", {}).get("headers", {}).get(
+                        "cx-source-integration-type"), "infra-monitoring-db", name)
+
+    def test_database_otlp_exporters_add_headers_in_place(self):
+        configured = values(target())
+        configured["presets"]["otlpReceiver"] = {"enabled": False}
+        configured["presets"]["otlpExporter"] = {
+            "enabled": True, "endpoint": "gateway.example.com:4317", "headers": {"x-existing": "grpc"},
+        }
+        configured["config"] = {
+            "exporters": {"otlp_http/backup": {"endpoint": "https://backup.example.com", "headers": {"x-existing": "http"}}},
+            "service": {"pipelines": {signal: {"exporters": ["debug", "otlp_http/backup"]} for signal in ["logs", "metrics"]}},
+        }
+        config = render(configured)
+        for exporter, header in [("otlp_grpc", "grpc"), ("otlp_http/backup", "http")]:
+            self.assertEqual(config["exporters"][exporter]["headers"], {
+                "x-existing": header, "cx-source-integration-type": "infra-monitoring-db",
+            })
+        pipelines = config["service"]["pipelines"]
+        self.assertEqual(pipelines[f"metrics/{PREFIX}orders"]["exporters"], pipelines["metrics"]["exporters"])
+        self.assertCountEqual(pipelines[f"logs/{PREFIX}orders_catalog"]["exporters"],
+                              ["debug", "otlp_http/backup", "otlp_grpc"])
+
+    def test_render_rejects_dbm_exporters_shared_with_other_telemetry(self):
+        dedicated = yaml.safe_load((CHART / "examples/db-monitoring/values.yaml").read_text())
+        shared = copy.deepcopy(dedicated)
+        shared["presets"]["hostMetrics"] = {"enabled": True}
+        otlp = values(target())
+        otlp["presets"]["otlpReceiver"] = {"enabled": False}
+        otlp["config"] = {
+            "receivers": {"otlp/application": {"protocols": {"grpc": {"endpoint": "0.0.0.0:4317"}}}},
+            "exporters": {"otlp_grpc/gateway": {"endpoint": "gateway.example.com:4317"}},
+            "service": {"pipelines": {
+                "metrics": {"exporters": ["debug", "otlp_grpc/gateway"]},
+                "traces": {"receivers": ["otlp/application"], "exporters": ["debug", "otlp_grpc/gateway"]},
+            }},
+        }
+        error = "[ERROR] presets.dbMonitoring shares exporter"
+        for label, settings, expected in [
+            ("collector self metrics only", dedicated, None),
+            ("shared Coralogix metrics exporter", shared, f'{error} "coralogix" with pipeline "metrics"'),
+            ("shared OTLP exporter across signals", otlp, f'{error} "otlp_grpc/gateway" with pipeline "traces"'),
+        ]:
+            with self.subTest(label=label):
+                if expected:
+                    with self.assertRaises(ValueError) as raised:
+                        render(settings)
+                    self.assertIn(expected, str(raised.exception))
+                else:
+                    render(settings)
 
     def test_receiver_schedules_and_plan_cache_can_be_set_independently(self):
         configured = values(target(
@@ -227,8 +298,7 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertEqual(set(pipeline["receivers"]), {f"postgresql/{PREFIX}orders_queries", f"postgresql/{PREFIX}orders_samples"})
 
     def test_top_queries_and_activity_snapshots_use_separate_default_schedules(self):
-        config = render(values(target(collectionInterval="45s", topQueries={"enabled": True},
-                                      activitySnapshots={"enabled": True})))
+        config = render(values(target(collectionInterval="45s")))
         pipelines = config["service"]["pipelines"]
         queries = pipelines[f"logs/{PREFIX}orders_queries"]
         snapshots = pipelines[f"logs/{PREFIX}orders_activity"]
@@ -239,17 +309,17 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertEqual(top["top_query_collection"]["top_n_query"], 200)
         self.assertEqual(top["top_query_collection"]["max_rows_per_query"], 200)
         self.assertFalse(top["events"]["db.server.query_sample"]["enabled"])
+        samples = config["receivers"][queries["receivers"][1]]
+        self.assertEqual(samples["collection_interval"], "45s")
+        self.assertTrue(samples["events"]["db.server.query_sample"]["enabled"])
         self.assertEqual(activity["collection_interval"], "10s")
         self.assertEqual(snapshots["exporters"], queries["exporters"])
 
     def test_postgresql_default_schedules_and_rds_database_exclusions(self):
-        features = {
-            "databases": ["postgres", "rdsadmin"],
-            "querySamples": {"enabled": True}, "topQueries": {"enabled": True}, "catalog": {"enabled": True},
-        }
-        inventory = target("inventory", **features)
+        databases = ["postgres", "rdsadmin"]
+        inventory = target("inventory", databases=databases)
         inventory["host"] = "inventory.example.us-east-1.rds.amazonaws.com"
-        config = render(values(target(**features), inventory))
+        config = render(values(target(databases=databases), inventory))
         receivers = config["receivers"]
         for name, schema_delay in [("orders", "3m"), ("inventory", "30s")]:
             prefix = f"{PREFIX}{name}"
@@ -265,6 +335,7 @@ class DbMonitoringTests(unittest.TestCase):
             self.assertEqual(receivers[f"sql_query/{prefix}_details"]["initial_delay"], "30s")
             self.assertEqual(receivers[f"sql_query/{prefix}_schema_postgres"]["initial_delay"], schema_delay)
             self.assertTrue(receivers[f"postgresql/{prefix}_queries"]["events"]["db.server.query_sample"]["enabled"])
+            self.assertTrue(receivers[f"postgresql/{prefix}_queries"]["events"]["db.server.top_query"]["enabled"])
 
         for component in ["metrics", "queries"]:
             self.assertEqual(receivers[f"postgresql/{PREFIX}inventory_{component}"]["exclude_databases"], ["rdsadmin"])
@@ -277,6 +348,41 @@ class DbMonitoringTests(unittest.TestCase):
         receivers = render(values(inventory))["receivers"]
         self.assertNotIn("exclude_databases", receivers[f"postgresql/{PREFIX}inventory_queries"])
         self.assertIn(f"sql_query/{PREFIX}inventory_schema_rdsadmin", receivers)
+
+    def test_rds_targets_default_cloud_attributes(self):
+        defaults = {"cloud.provider": "aws", "cloud.platform": "aws_rds"}
+        overridden = {"cloud.provider": "custom-provider", "cloud.platform": "custom-platform",
+                      "cloud.account.id": "987654321098"}
+        iam = {"aws_iam": {"region": "eu-west-1"}}
+        cases = [
+            (target("iam", auth=iam), defaults),
+            (dict(target("endpoint"), host="ORDERS.123456789012.EU-WEST-1.RDS.AMAZONAWS.COM."), defaults),
+            (target("override", auth=iam, resourceAttributes=overridden), overridden),
+            (target("self-hosted"), {}),
+        ]
+        config = render(values(*(item for item, _ in cases)))
+        keys = {*defaults, "cloud.account.id"}
+        for item, expected in cases:
+            with self.subTest(target=item["name"]):
+                processor = config["processors"][f"resource/{PREFIX}{item['name']}"]
+                attributes = {entry["key"]: entry["value"] for entry in processor["attributes"] if entry["key"] in keys}
+                self.assertEqual(attributes, expected)
+
+    def test_aws_catalog_lookup_only_runs_with_iam_auth(self):
+        iam = target("iam", auth={"aws_iam": {"region": "us-east-1"}})
+        iam["host"] = "inventory.cluster-abcdefghijkl.eu-west-1.rds.amazonaws.com"
+        receivers = render(values(target(), iam))["receivers"]
+        for kind in ["details", "schema_postgres"]:
+            with self.subTest(kind=kind):
+                password_query = receivers[f"sql_query/{PREFIX}orders_{kind}"]["queries"][0]["sql"]
+                iam_query = receivers[f"sql_query/{PREFIX}iam_{kind}"]["queries"][0]["sql"]
+                for function in ["aurora_db_instance_identifier()", "rds_tools.db_instance_identifier()",
+                                 "aurora_global_db_instance_status()"]:
+                    self.assertNotIn(function, password_query)
+                    self.assertIn(function, iam_query)
+                self.assertIn("'eu-west-1') AS rds_region", iam_query)
+                self.assertNotIn("'us-east-1'", iam_query)
+                self.assertNotIn("'inventory') AS rds_instance_identifier", iam_query)
 
     def test_auth_applies_to_every_receiver_for_each_target(self):
         features = {
@@ -368,6 +474,8 @@ class DbMonitoringTests(unittest.TestCase):
         cluster = "/aws/rds/cluster/billing/postgresql"
         inventory = target(
             "inventory", auth={"aws_iam": {"region": "us-east-1"}}, metrics={"enabled": False},
+            querySamples={"enabled": False}, topQueries={"enabled": False},
+            catalog={"enabled": False}, activitySnapshots={"enabled": False},
             rdsLogs={"enabled": True},
         )
         billing = target(
@@ -376,6 +484,7 @@ class DbMonitoringTests(unittest.TestCase):
                      "logStreams": ["billing-reader"], "pollInterval": "15s", "initialLookback": "2m"},
         )
         configured = values(target(), inventory, billing)
+        configured["presets"]["otlpReceiver"] = {"enabled": False}
         configured["presets"]["coralogixExporter"] = {"enabled": True, "domain": "example.com"}
         config = render(configured)
         receivers = {key: entry for key, entry in config["receivers"].items() if key.startswith("aws_cloudwatch/")}
@@ -440,6 +549,66 @@ class DbMonitoringTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
+    def test_activity_snapshots_keep_recent_idle_transitions(self):
+        receiver = f"sql_query/{PREFIX}orders_activity"
+        configured = values(target(receivers={"activitySnapshots": {"collectionInterval": "10s"}}))
+        configured["config"] = {"receivers": {receiver: {"collection_interval": "1m500ms500ms"}}}
+        activity = render(configured)["receivers"][receiver]["queries"][0]["sql"]
+        fixture = """
+WITH pg_stat_activity AS (
+    SELECT pid, 'client backend' AS backend_type, 'postgres' AS datname, 'app' AS usename,
+           state, now() - age AS state_change, now() - interval '2 minutes' AS query_start,
+           'SELECT 1' AS query, NULL::text AS wait_event_type, NULL::text AS wait_event,
+           'test' AS application_name, NULL::inet AS client_addr, NULL::bigint AS query_id
+    FROM (VALUES
+        (100001, 'idle', interval '60.5 seconds'),
+        (100002, 'idle', interval '62 seconds'),
+        (100003, 'idle in transaction', interval '2 minutes'),
+        (100004, 'active', interval '2 minutes'),
+        (pg_backend_pid(), 'active', interval '0 seconds')
+    ) AS sessions(pid, state, age)
+)
+"""
+        result = subprocess.run(
+            ["psql", os.environ["DB_MONITORING_TEST_DSN"], "-X", "-At", "-v", "ON_ERROR_STOP=1", "-c",
+             f'{fixture} SELECT "postgresql.pid" FROM ({activity}) AS snapshot'],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertCountEqual(result.stdout.splitlines(), ["100001", "100003", "100004"])
+
+    @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
+    def test_connection_counts_group_client_backends_by_database_user_and_state(self):
+        config = render(values(target()))
+        health = config["receivers"][f"sql_query/{PREFIX}orders_health"]
+        (query, metric), = [
+            (query, metric)
+            for query in health["queries"]
+            for metric in query["metrics"]
+            if metric["metric_name"] == "db.server.connection.count"
+        ]
+        self.assertEqual(metric["attribute_columns"], ["database", "user", "state"])
+        fixture = """
+WITH pg_stat_activity(backend_type, datname, usename, state) AS (VALUES
+    ('client backend', 'orders', 'app', 'idle'),
+    ('client backend', 'orders', 'app', 'idle'),
+    ('client backend', 'orders', 'reporter', 'idle'),
+    ('client backend', 'billing', 'app', 'idle'),
+    ('client backend', 'orders', 'app', 'active'),
+    ('client backend', 'orders', 'app', 'idle in transaction'),
+    ('autovacuum worker', 'orders', 'app', 'idle')
+)
+"""
+        result = subprocess.run(
+            ["psql", os.environ["DB_MONITORING_TEST_DSN"], "-X", "-At", "-v", "ON_ERROR_STOP=1",
+             "-c", fixture + query["sql"]],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertCountEqual(result.stdout.splitlines(), [
+            "orders|app|idle|2", "orders|reporter|idle|1", "billing|app|idle|1",
+            "orders|app|active|1", "orders|app|idle in transaction|1",
+        ])
+
+    @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
     def test_queries_read_real_database_and_schema_hash_changes(self):
         def sql(statement):
             result = subprocess.run(["psql", os.environ["DB_MONITORING_TEST_DSN"], "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", statement],
@@ -470,6 +639,88 @@ class DbMonitoringTests(unittest.TestCase):
             self.assertNotEqual(updated["schema_hash"], snapshot()["schema_hash"])
         finally:
             sql(f'DROP SCHEMA "{schema}" CASCADE')
+
+    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
+    def test_catalog_schema_records_use_the_instance_record_id(self):
+        iam = {"aws_iam": {"region": "eu-west-1"}}
+        for host, auth, expected_id in [
+            ("inventory.abcdefghijkl.eu-west-1.rds.amazonaws.com", iam, "inventory"),
+            ("inventory.cluster-ro-abcdefghijkl.eu-west-1.rds.amazonaws.com", iam, "production/orders"),
+            ("inventory.proxy-abcdefghijkl.eu-west-1.rds.amazonaws.com", iam, "production/orders"),
+            ("inventory.abcdefghijkl.eu-west-1.rds.amazonaws.com", None, "production/orders"),
+        ]:
+            with self.subTest(host=host, iam=bool(auth)):
+                item = target(auth=auth, databases=["orders", "billing"])
+                item["host"] = host
+                config = render(values(item))
+                pipeline = config["service"]["pipelines"][f"logs/{PREFIX}orders_catalog"]
+                records = collect_logs(config, pipeline, [
+                    {"kind": "db.instance", "rds_instance_identifier": "connected-instance", "databases": "[]",
+                     "extensions": "[]", "replication_slots": "[]", "settings": "[]"},
+                    {"kind": "db.schema", "datname": "orders", "schema_variants": "[]"},
+                    {"kind": "db.schema", "datname": "billing", "schema_variants": "[]"},
+                ], [
+                    {"type": "json_parser", "parse_to": "attributes"},
+                    {"type": "move", "from": "attributes.kind", "to": "body"},
+                ])
+                identities = []
+                for record in records:
+                    attrs = {entry["key"]: entry["value"] for entry in record["attributes"]}
+                    identity = attrs["otel.entity.id"]["kvlistValue"]["values"]
+                    identities.append({entry["key"]: entry["value"]["stringValue"] for entry in identity})
+                self.assertCountEqual(identities, [
+                    {"db.instance.id": expected_id},
+                    {"db.schema.instance.id": expected_id, "db.namespace": "orders"},
+                    {"db.schema.instance.id": expected_id, "db.namespace": "billing"},
+                ])
+
+    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
+    def test_catalog_uses_resource_attributes_as_fallbacks(self):
+        fallbacks = {"cx.aws.rds.engine": "postgres", "cloud.region": "eu-west-1",
+                     "aws.rds.db_instance_identifier": "configured-instance"}
+        item = target(
+            auth={"aws_iam": {"region": "eu-west-1"}},
+            resourceAttributes={**fallbacks, "cloud.account.id": "123456789012"},
+        )
+        config = render(values(item))
+        pipeline = config["service"]["pipelines"][f"logs/{PREFIX}orders_catalog"]
+        instance = {"kind": "db.instance", "databases": "[]", "extensions": "[]", "replication_slots": "[]", "settings": "[]"}
+        records = collect_logs(config, pipeline, [
+            {**instance, "scenario": "discovered", "rds_engine": "aurora-postgresql", "rds_region": "eu-north-1",
+             "rds_instance_identifier": "connected-instance"},
+            {**instance, "scenario": "fallback", "rds_engine": "", "rds_region": "", "rds_instance_identifier": ""},
+            {"kind": "db.schema", "scenario": "schema-discovered", "datname": "postgres", "schema_variants": "[]",
+             "rds_region": "eu-north-1"},
+            {"kind": "db.schema", "scenario": "schema-fallback", "datname": "postgres", "schema_variants": "[]",
+             "rds_region": ""},
+        ], [
+            {"type": "json_parser", "parse_to": "attributes"},
+            {"type": "move", "from": "attributes.kind", "to": "body"},
+        ])
+        expected = {
+            "discovered": {"cx.aws.rds.engine": "aurora-postgresql", "cloud.region": "eu-north-1",
+                           "aws.rds.db_instance_identifier": "connected-instance"},
+            "fallback": fallbacks,
+            "schema-discovered": {**fallbacks, "cloud.region": "eu-north-1"},
+            "schema-fallback": fallbacks,
+        }
+        actual = {}
+        identities = {}
+        for record in records:
+            attrs = {entry["key"]: entry["value"] for entry in record["attributes"]}
+            self.assertTrue({"rds_engine", "rds_region", "rds_instance_identifier"}.isdisjoint(attrs))
+            scenario = attrs["scenario"]["stringValue"]
+            actual[scenario] = {key: attrs[key]["stringValue"] for key in fallbacks}
+            identity_key = "db.schema.instance.id" if scenario.startswith("schema-") else "db.instance.id"
+            identity = {entry["key"]: entry["value"]["stringValue"]
+                        for entry in attrs["otel.entity.id"]["kvlistValue"]["values"]}
+            identities[scenario] = (identity[identity_key], attrs["cloud.account.id"]["stringValue"],
+                                    attrs["cloud.region"]["stringValue"])
+        self.assertEqual(actual, expected)
+        self.assertEqual(identities["discovered"], ("production/orders", "123456789012", "eu-north-1"))
+        self.assertEqual(identities["schema-discovered"], identities["discovered"])
+        self.assertEqual(identities["fallback"], ("production/orders", "123456789012", "eu-west-1"))
+        self.assertEqual(identities["schema-fallback"], identities["fallback"])
 
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
     def test_catalog_events_report_their_receiver_interval(self):

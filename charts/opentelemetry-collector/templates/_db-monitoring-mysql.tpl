@@ -10,9 +10,9 @@
 {{- $_ := set $names $target.name true }}
 {{- $id := printf "db_monitoring_mysql_%s" $target.name }}
 {{- $metrics := dig "metrics" "enabled" true $target }}
-{{- $top := dig "topQueries" "enabled" false $target }}
-{{- $samples := dig "querySamples" "enabled" false $target }}
-{{- $catalogEnabled := dig "catalog" "enabled" false $target }}
+{{- $top := dig "topQueries" "enabled" true $target }}
+{{- $samples := dig "querySamples" "enabled" true $target }}
+{{- $catalogEnabled := dig "catalog" "enabled" true $target }}
 {{- $serverLogs := $target.serverLogs | default dict }}
 {{- if not (or $metrics $top $samples $catalogEnabled $serverLogs.errorPaths $serverLogs.slowPaths) }}
 {{- continue }}
@@ -46,8 +46,14 @@
 {{- if $sqlAuth }}
 {{- $sql = mustMergeOverwrite $sql $sqlAuth }}
 {{- end }}
+{{- $awsIAM := hasKey $target.auth "aws_iam" }}
+{{- $endpoint := trimSuffix "." (lower $target.host) }}
+{{- $resourceAttributes := deepCopy ($target.resourceAttributes | default dict) }}
+{{- if or $awsIAM (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
+{{- $resourceAttributes = mustMergeOverwrite (dict "cloud.provider" "aws" "cloud.platform" "aws_rds") $resourceAttributes }}
+{{- end }}
 {{- $identity := printf "resource/%s" $id }}
-{{- $attributes := mustMergeOverwrite (deepCopy ($target.resourceAttributes | default dict)) (dict
+{{- $attributes := mustMergeOverwrite $resourceAttributes (dict
     "db.system.name" "mysql" "cx.db.instance.id" $target.instanceId "server.address" $target.host "server.port" $port) }}
 {{- $resource := list }}
 {{- range $key, $value := $attributes }}
@@ -135,12 +141,16 @@
 {{- end }}
 {{- end }}
 {{- if $catalogEnabled }}
+{{- $lookup := include "opentelemetry-collector.dbMonitoringAwsCatalogLookup" (dict "awsIAM" $awsIAM "endpoint" $endpoint) | fromYaml }}
 {{- $receivers := list }}
 {{- $statements := list }}
 {{- range $kind, $event := dict "details" "db.instance" "schema" "db.schema" }}
 {{- $receiver := printf "sql_query/%s_%s" $id $kind }}
 {{- $timing := get $options $kind }}
-{{- $_ := set $generated.receivers $receiver (mustMergeOverwrite (deepCopy (get $mysql.receivers $kind)) $sql $timing) }}
+{{- $receiverConfig := deepCopy (get $mysql.receivers $kind) }}
+{{- $query := first $receiverConfig.queries }}
+{{- $_ := set $query "sql" (tpl $query.sql (merge (dict "Template" $.root.Template) $lookup) | trimPrefix "\n") }}
+{{- $_ := set $generated.receivers $receiver (mustMergeOverwrite $receiverConfig $sql $timing) }}
 {{- $receivers = append $receivers $receiver }}
 {{- $interval := dig $receiver "collection_interval" $timing.collection_interval ($config.receivers | default dict) }}
 {{- $statements = append $statements (printf "set(attributes[\"otel.entity.interval\"], Milliseconds(Duration(%s))) where body == %s" (toJson $interval) (toJson $event)) }}
@@ -149,9 +159,14 @@
 {{- $_ := set $generated.processors $catalogProcessor $mysql.processors.catalog }}
 {{- $intervalProcessor := printf "transform/%s_catalog_interval" $id }}
 {{- $_ := set $generated.processors $intervalProcessor (dict "log_statements" (list (dict "context" "log" "statements" $statements))) }}
-{{- $processors := list "memory_limiter" $identity $catalogProcessor $intervalProcessor }}
+{{- $processors := list "memory_limiter" $identity }}
+{{- with $lookup.endpointInstance }}
+{{- $catalogIdentity := printf "resource/%s_catalog_identity" $id }}
+{{- $_ := set $generated.processors $catalogIdentity (dict "attributes" (list (dict "key" "cx.db.instance.id" "value" . "action" "upsert"))) }}
+{{- $processors = append $processors $catalogIdentity }}
+{{- end }}
 {{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "kind" "catalog") | fromYamlArray }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" $processors "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (concat $processors (list $catalogProcessor $intervalProcessor)) "exporters" $exporters) }}
 {{- end }}
 {{- end }}
 {{- end }}

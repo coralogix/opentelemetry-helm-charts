@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.143.13
+    helm.sh/chart: opentelemetry-collector-0.143.14
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.165.0"
@@ -21,6 +21,8 @@ data:
         - service.namespace
         domain: coralogix.com
         domain_settings:
+          headers:
+            cx-source-integration-type: infra-monitoring-db
           keepalive:
             enabled: true
             permit_without_stream: false
@@ -32,6 +34,7 @@ data:
         metrics:
           headers:
             X-Coralogix-Distribution: helm-otel-integration/
+            cx-source-integration-type: infra-monitoring-db
         private_key: ${env:CORALOGIX_PRIVATE_KEY}
         profiles:
           headers:
@@ -63,6 +66,8 @@ data:
         application_name_attributes: []
         domain: coralogix.com
         domain_settings:
+          headers:
+            cx-source-integration-type: infra-monitoring-db
           keepalive:
             enabled: true
             permit_without_stream: false
@@ -71,6 +76,7 @@ data:
         logs:
           headers:
             X-Coralogix-Distribution: helm-otel-integration/
+            cx-source-integration-type: infra-monitoring-db
             x-coralogix-ingress: metadata-as-otlp-logs/v1
         metrics:
           headers:
@@ -103,6 +109,8 @@ data:
         - service.namespace
         domain: coralogix.com
         domain_settings:
+          headers:
+            cx-source-integration-type: infra-monitoring-db
           keepalive:
             enabled: true
             permit_without_stream: false
@@ -111,6 +119,7 @@ data:
         logs:
           headers:
             X-Coralogix-Distribution: helm-otel-integration/
+            cx-source-integration-type: infra-monitoring-db
         metrics:
           headers:
             X-Coralogix-Distribution: helm-otel-integration/
@@ -185,20 +194,14 @@ data:
       resource/db_monitoring_postgresql_inventory:
         attributes:
         - action: upsert
-          key: aws.rds.db_instance_identifier
-          value: inventory
-        - action: upsert
-          key: cloud.account.id
-          value: "123456789012"
-        - action: upsert
           key: cloud.platform
           value: aws_rds
         - action: upsert
           key: cloud.provider
           value: aws
         - action: upsert
-          key: cloud.region
-          value: us-east-1
+          key: cx.aws.rds.engine
+          value: postgres
         - action: upsert
           key: cx.db.instance.id
           value: inventory
@@ -214,6 +217,11 @@ data:
         - action: upsert
           key: server.port
           value: 5432
+      resource/db_monitoring_postgresql_inventory_catalog_identity:
+        attributes:
+        - action: upsert
+          key: cx.db.instance.id
+          value: inventory
       resource/db_monitoring_postgresql_orders:
         attributes:
         - action: upsert
@@ -299,6 +307,14 @@ data:
           - set(attributes["db.system.version"], attributes["db_version"]) where body
             == "db.instance"
           - set(attributes["db.role"], attributes["db_role"]) where body == "db.instance"
+          - set(attributes["aws.rds.db_instance_identifier"], attributes["rds_instance_identifier"])
+            where body == "db.instance" and attributes["rds_instance_identifier"] != nil
+            and attributes["rds_instance_identifier"] != ""
+          - set(attributes["cloud.region"], attributes["rds_region"]) where attributes["rds_region"]
+            != nil and attributes["rds_region"] != ""
+          - set(attributes["cx.aws.rds.engine"], attributes["rds_engine"]) where body
+            == "db.instance" and attributes["rds_engine"] != nil and attributes["rds_engine"]
+            != ""
           - set(attributes["db.start_time"], attributes["db_start_time"]) where body ==
             "db.instance"
           - set(attributes["db.max_connections"], attributes["max_connections"]) where
@@ -319,7 +335,7 @@ data:
             "db.schema"
           - set(attributes["db.schema.variants"], ParseJSON(attributes["schema_variants"]))
             where body == "db.schema"
-          - delete_matching_keys(attributes, "^(datname|db_version|db_role|db_start_time|max_connections|databases|extensions|replication_slots|settings|database_count|variant_count|schema_hash|schema_variants)$")
+          - delete_matching_keys(attributes, "^(datname|db_version|db_role|rds_instance_identifier|rds_region|rds_engine|db_start_time|max_connections|databases|extensions|replication_slots|settings|database_count|variant_count|schema_hash|schema_variants)$")
       transform/db_monitoring_postgresql:
         error_mode: ignore
         log_statements:
@@ -386,6 +402,14 @@ data:
           - set(attributes["db.collection.name"], attributes["relname"]) where attributes["relname"]
             != nil
           - delete_matching_keys(attributes, "^(datname|schemaname|relname)$")
+      transform/db_monitoring_postgresql_inventory_catalog_interval:
+        log_statements:
+        - context: log
+          statements:
+          - set(attributes["otel.entity.interval"], Milliseconds(Duration("5m"))) where
+            body == "db.instance"
+          - set(attributes["otel.entity.interval"], Milliseconds(Duration("5m"))) where
+            body == "db.schema" and attributes["db.namespace"] == "inventory"
       transform/db_monitoring_postgresql_orders_catalog_interval:
         log_statements:
         - context: log
@@ -643,7 +667,7 @@ data:
         endpoint: orders-db.databases.svc.cluster.local:5432
         events:
           db.server.query_sample:
-            enabled: false
+            enabled: true
           db.server.top_query:
             enabled: true
         password: ${env:ORDERS_DB_PASSWORD}
@@ -734,6 +758,102 @@ data:
             LEFT JOIN pg_stat_progress_vacuum v ON v.pid = a.pid
             WHERE a.pid <> pg_backend_pid()
               AND (a.backend_type IN ('client backend', 'autovacuum worker') OR v.pid IS NOT NULL)
+              AND (a.state IS DISTINCT FROM 'idle' OR a.state_change > now() - (
+                -- Convert the receiver's Go duration to a PostgreSQL interval.
+                SELECT COALESCE(sum(part[1]::double precision * CASE part[2]
+                  WHEN 'h' THEN 3600 WHEN 'm' THEN 60 WHEN 's' THEN 1
+                  WHEN 'ms' THEN 0.001 WHEN 'us' THEN 0.000001 WHEN 'ns' THEN 0.000000001
+                END), 0) * interval '1 second'
+                FROM regexp_matches(translate(E'10s', 'µμ', 'uu'),
+                  '([0-9]+(?:[.][0-9]*)?|[.][0-9]+)(ns|us|ms|s|m|h)', 'g') AS duration(part)
+              ))
+        username: inventory_monitor
+      sql_query/db_monitoring_postgresql_inventory_details:
+        additional_params:
+          sslmode: verify-full
+          sslrootcert: /etc/rds-certs/global-bundle.pem
+        collection_interval: 5m
+        database: inventory
+        db_auth: aws_iam_db_auth/us-east-1
+        driver: postgres
+        host: inventory.abcdefghijkl.us-east-1.rds.amazonaws.com
+        initial_delay: 30s
+        port: 5432
+        queries:
+        - logs:
+          - attribute_columns:
+            - db_version
+            - db_role
+            - rds_instance_identifier
+            - rds_region
+            - rds_engine
+            - db_start_time
+            - max_connections
+            - databases
+            - extensions
+            - replication_slots
+            - settings
+            body_column: state_kind
+          sql: |
+            WITH aws_lookup AS (
+              -- Select the SQL text before parsing vendor-only functions.
+              SELECT CASE
+                WHEN pg_catalog.has_function_privilege(
+                  pg_catalog.to_regprocedure('pg_catalog.aurora_db_instance_identifier()'), 'EXECUTE')
+                THEN CASE WHEN pg_catalog.has_function_privilege(
+                  pg_catalog.to_regprocedure('pg_catalog.aurora_global_db_instance_status()'), 'EXECUTE')
+                  THEN $aurora$
+                    SELECT instance_id, (
+                      SELECT min(aws_region)
+                      FROM pg_catalog.aurora_global_db_instance_status()
+                      WHERE server_id = instance.instance_id AND aws_region <> ''
+                      HAVING count(DISTINCT aws_region) = 1
+                    ) AS region
+                    FROM (SELECT pg_catalog.aurora_db_instance_identifier() AS instance_id) AS instance
+                  $aurora$
+                  ELSE 'SELECT pg_catalog.aurora_db_instance_identifier() AS instance_id, NULL::text AS region'
+                END
+                WHEN EXISTS (
+                  SELECT 1 FROM pg_catalog.pg_extension e
+                  JOIN pg_catalog.pg_depend d ON d.refobjid = e.oid AND d.refclassid = 'pg_catalog.pg_extension'::regclass
+                  JOIN pg_catalog.pg_proc p ON p.oid = d.objid AND d.classid = 'pg_catalog.pg_proc'::regclass
+                  WHERE e.extname = 'rds_tools' AND d.deptype = 'e'
+                    AND p.pronamespace = pg_catalog.to_regnamespace('rds_tools')
+                    AND p.proname = 'db_instance_identifier' AND p.pronargs = 0
+                    AND pg_catalog.has_schema_privilege(p.pronamespace, 'USAGE')
+                    AND pg_catalog.has_function_privilege(p.oid, 'EXECUTE')
+                ) THEN 'SELECT rds_tools.db_instance_identifier() AS instance_id, NULL::text AS region'
+              END AS sql,
+              CASE
+                WHEN pg_catalog.to_regprocedure('pg_catalog.aurora_version()') IS NOT NULL
+                  OR pg_catalog.to_regprocedure('pg_catalog.aurora_db_instance_identifier()') IS NOT NULL
+                THEN 'aurora-postgresql'
+                WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'rds_tools') THEN 'postgres'
+              END AS engine
+            ), aws_identity AS (
+              SELECT CASE WHEN sql IS NOT NULL THEN (
+                SELECT to_jsonb(identity)
+                FROM XMLTABLE('/row' PASSING pg_catalog.query_to_xml(sql, false, true, '')
+                  COLUMNS instance_id text PATH 'instance_id', region text PATH 'region') AS identity
+              ) END AS metadata, engine
+              FROM aws_lookup
+            )
+            SELECT 'db.instance' AS state_kind,
+                   current_setting('server_version') AS db_version,
+                   CASE WHEN pg_is_in_recovery() THEN 'replica' ELSE 'primary' END AS db_role,
+                   COALESCE(NULLIF(metadata->>'instance_id', ''), 'inventory') AS rds_instance_identifier,
+                   COALESCE(NULLIF(metadata->>'region', ''), 'us-east-1') AS rds_region,
+                   COALESCE(engine, '') AS rds_engine,
+                   pg_postmaster_start_time()::text AS db_start_time,
+                   current_setting('max_connections') AS max_connections,
+                   (SELECT json_agg(datname ORDER BY datname) FROM pg_database WHERE datallowconn AND NOT datistemplate)::text AS databases,
+                   (SELECT json_agg(json_build_object('name', extname, 'version', extversion) ORDER BY extname) FROM pg_extension)::text AS extensions,
+                   COALESCE((SELECT json_agg(json_build_object('name', slot_name, 'type', slot_type, 'plugin', plugin, 'database', database) ORDER BY slot_name)
+                             FROM pg_replication_slots), '[]')::text AS replication_slots,
+                   (SELECT json_agg(json_build_object(
+                      'name', name, 'value', setting, 'unit', unit, 'source', source, 'default', boot_val,
+                      'pending_restart', pending_restart, 'context', context) ORDER BY name) FROM pg_settings)::text AS settings
+            FROM aws_identity
         username: inventory_monitor
       sql_query/db_monitoring_postgresql_inventory_health:
         additional_params:
@@ -781,6 +901,130 @@ data:
             value_column: wal_bytes
           sql: SELECT COALESCE(sum(size), 0)::bigint AS wal_bytes, count(*) AS wal_files
             FROM pg_ls_waldir()
+        - metrics:
+          - attribute_columns:
+            - database
+            - user
+            - state
+            description: Current open client connections grouped by database, user, and
+              state.
+            metric_name: db.server.connection.count
+            unit: '{connection}'
+            value_column: connections
+          sql: |
+            SELECT COALESCE(datname, '') AS "database", COALESCE(usename, '') AS "user",
+                   COALESCE(state, 'unknown') AS state, count(*) AS connections
+            FROM pg_stat_activity
+            WHERE backend_type = 'client backend'
+            GROUP BY 1, 2, 3
+        username: inventory_monitor
+      sql_query/db_monitoring_postgresql_inventory_schema_inventory:
+        additional_params:
+          sslmode: verify-full
+          sslrootcert: /etc/rds-certs/global-bundle.pem
+        collection_interval: 5m
+        database: inventory
+        db_auth: aws_iam_db_auth/us-east-1
+        driver: postgres
+        host: inventory.abcdefghijkl.us-east-1.rds.amazonaws.com
+        initial_delay: 30s
+        port: 5432
+        queries:
+        - logs:
+          - attribute_columns:
+            - datname
+            - database_count
+            - rds_region
+            - variant_count
+            - schema_hash
+            - schema_variants
+            body_column: state_kind
+          sql: |
+            WITH aws_lookup AS (
+              -- Select the SQL text before parsing vendor-only functions.
+              SELECT CASE
+                WHEN pg_catalog.has_function_privilege(
+                  pg_catalog.to_regprocedure('pg_catalog.aurora_db_instance_identifier()'), 'EXECUTE')
+                THEN CASE WHEN pg_catalog.has_function_privilege(
+                  pg_catalog.to_regprocedure('pg_catalog.aurora_global_db_instance_status()'), 'EXECUTE')
+                  THEN $aurora$
+                    SELECT instance_id, (
+                      SELECT min(aws_region)
+                      FROM pg_catalog.aurora_global_db_instance_status()
+                      WHERE server_id = instance.instance_id AND aws_region <> ''
+                      HAVING count(DISTINCT aws_region) = 1
+                    ) AS region
+                    FROM (SELECT pg_catalog.aurora_db_instance_identifier() AS instance_id) AS instance
+                  $aurora$
+                  ELSE 'SELECT pg_catalog.aurora_db_instance_identifier() AS instance_id, NULL::text AS region'
+                END
+                WHEN EXISTS (
+                  SELECT 1 FROM pg_catalog.pg_extension e
+                  JOIN pg_catalog.pg_depend d ON d.refobjid = e.oid AND d.refclassid = 'pg_catalog.pg_extension'::regclass
+                  JOIN pg_catalog.pg_proc p ON p.oid = d.objid AND d.classid = 'pg_catalog.pg_proc'::regclass
+                  WHERE e.extname = 'rds_tools' AND d.deptype = 'e'
+                    AND p.pronamespace = pg_catalog.to_regnamespace('rds_tools')
+                    AND p.proname = 'db_instance_identifier' AND p.pronargs = 0
+                    AND pg_catalog.has_schema_privilege(p.pronamespace, 'USAGE')
+                    AND pg_catalog.has_function_privilege(p.oid, 'EXECUTE')
+                ) THEN 'SELECT rds_tools.db_instance_identifier() AS instance_id, NULL::text AS region'
+              END AS sql,
+              CASE
+                WHEN pg_catalog.to_regprocedure('pg_catalog.aurora_version()') IS NOT NULL
+                  OR pg_catalog.to_regprocedure('pg_catalog.aurora_db_instance_identifier()') IS NOT NULL
+                THEN 'aurora-postgresql'
+                WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'rds_tools') THEN 'postgres'
+              END AS engine
+            ), aws_identity AS (
+              SELECT CASE WHEN sql IS NOT NULL THEN (
+                SELECT to_jsonb(identity)
+                FROM XMLTABLE('/row' PASSING pg_catalog.query_to_xml(sql, false, true, '')
+                  COLUMNS instance_id text PATH 'instance_id', region text PATH 'region') AS identity
+              ) END AS metadata, engine
+              FROM aws_lookup
+            ),
+            t AS (
+              SELECT c.oid, n.nspname AS schema, c.relname AS name, c.reloptions AS options,
+                     CASE c.relkind WHEN 'r' THEN 'table' WHEN 'p' THEN 'partitioned_table'
+                                    WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized_view' END AS kind
+              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.relkind IN ('r', 'p', 'v', 'm') AND NOT c.relispartition
+                AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+                AND NOT EXISTS (SELECT 1 FROM pg_depend dep WHERE dep.classid = 'pg_class'::regclass AND dep.objid = c.oid AND dep.deptype = 'e')
+              ORDER BY n.nspname, c.relname
+              LIMIT 301
+            ), tables AS (
+              SELECT json_build_object(
+                'schema', t.schema, 'name', t.name, 'kind', t.kind, 'options', t.options,
+                'columns', (SELECT json_agg(json_build_object('name', a.attname, 'type', format_type(a.atttypid, a.atttypmod),
+                                                              'nullable', NOT a.attnotnull, 'default', pg_get_expr(d.adbin, d.adrelid)) ORDER BY a.attnum)
+                            FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                            WHERE a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped),
+                'indexes', (SELECT json_agg(json_build_object('name', ic.relname, 'definition', pg_get_indexdef(i.indexrelid),
+                                                              'unique', i.indisunique, 'primary', i.indisprimary, 'valid', i.indisvalid) ORDER BY ic.relname)
+                            FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid WHERE i.indrelid = t.oid),
+                'constraints', (SELECT json_agg(json_build_object('name', co.conname, 'type', co.contype, 'definition', pg_get_constraintdef(co.oid)) ORDER BY co.conname)
+                                FROM pg_constraint co WHERE co.conrelid = t.oid AND co.contype IN ('p', 'f', 'u', 'c')),
+                'partitions', (SELECT count(*) FROM pg_inherits h WHERE h.inhparent = t.oid)
+              ) AS tbl
+              FROM (SELECT * FROM t ORDER BY schema, name LIMIT 300) t
+            ), snapshot AS (
+              SELECT (SELECT count(*) FROM t) > 300 AS truncated,
+                     count(*) AS table_count,
+                     COALESCE(json_agg(tbl ORDER BY tbl->>'schema', tbl->>'name'), '[]'::json) AS tables
+              FROM tables
+            )
+            SELECT 'db.schema' AS state_kind, current_database() AS datname,
+                   COALESCE(NULLIF(metadata->>'region', ''), 'us-east-1') AS rds_region,
+                   '1' AS database_count,
+                   CASE WHEN table_count = 0 THEN '0' ELSE '1' END AS variant_count,
+                   md5(tables::text) AS schema_hash,
+                   CASE WHEN table_count = 0 THEN '[]' ELSE json_build_array(json_build_object(
+                     'schema_hash', md5(tables::text),
+                     'databases', json_build_array(current_database()),
+                     'table_count', table_count, 'truncated', truncated, 'tables', tables))::text END AS schema_variants
+            FROM snapshot
+            CROSS JOIN aws_identity
         username: inventory_monitor
       sql_query/db_monitoring_postgresql_inventory_tables_inventory:
         additional_params:
@@ -879,6 +1123,15 @@ data:
             LEFT JOIN pg_stat_progress_vacuum v ON v.pid = a.pid
             WHERE a.pid <> pg_backend_pid()
               AND (a.backend_type IN ('client backend', 'autovacuum worker') OR v.pid IS NOT NULL)
+              AND (a.state IS DISTINCT FROM 'idle' OR a.state_change > now() - (
+                -- Convert the receiver's Go duration to a PostgreSQL interval.
+                SELECT COALESCE(sum(part[1]::double precision * CASE part[2]
+                  WHEN 'h' THEN 3600 WHEN 'm' THEN 60 WHEN 's' THEN 1
+                  WHEN 'ms' THEN 0.001 WHEN 'us' THEN 0.000001 WHEN 'ns' THEN 0.000000001
+                END), 0) * interval '1 second'
+                FROM regexp_matches(translate(E'10s', 'µμ', 'uu'),
+                  '([0-9]+(?:[.][0-9]*)?|[.][0-9]+)(ns|us|ms|s|m|h)', 'g') AS duration(part)
+              ))
         username: otel
       sql_query/db_monitoring_postgresql_orders_details:
         additional_params:
@@ -895,6 +1148,9 @@ data:
           - attribute_columns:
             - db_version
             - db_role
+            - rds_instance_identifier
+            - rds_region
+            - rds_engine
             - db_start_time
             - max_connections
             - databases
@@ -906,6 +1162,9 @@ data:
             SELECT 'db.instance' AS state_kind,
                    current_setting('server_version') AS db_version,
                    CASE WHEN pg_is_in_recovery() THEN 'replica' ELSE 'primary' END AS db_role,
+                   '' AS rds_instance_identifier,
+                   '' AS rds_region,
+                   '' AS rds_engine,
                    pg_postmaster_start_time()::text AS db_start_time,
                    current_setting('max_connections') AS max_connections,
                    (SELECT json_agg(datname ORDER BY datname) FROM pg_database WHERE datallowconn AND NOT datistemplate)::text AS databases,
@@ -961,6 +1220,22 @@ data:
             value_column: wal_bytes
           sql: SELECT COALESCE(sum(size), 0)::bigint AS wal_bytes, count(*) AS wal_files
             FROM pg_ls_waldir()
+        - metrics:
+          - attribute_columns:
+            - database
+            - user
+            - state
+            description: Current open client connections grouped by database, user, and
+              state.
+            metric_name: db.server.connection.count
+            unit: '{connection}'
+            value_column: connections
+          sql: |
+            SELECT COALESCE(datname, '') AS "database", COALESCE(usename, '') AS "user",
+                   COALESCE(state, 'unknown') AS state, count(*) AS connections
+            FROM pg_stat_activity
+            WHERE backend_type = 'client backend'
+            GROUP BY 1, 2, 3
         username: otel
       sql_query/db_monitoring_postgresql_orders_schema_billing:
         additional_params:
@@ -977,6 +1252,7 @@ data:
           - attribute_columns:
             - datname
             - database_count
+            - rds_region
             - variant_count
             - schema_hash
             - schema_variants
@@ -1014,6 +1290,7 @@ data:
               FROM tables
             )
             SELECT 'db.schema' AS state_kind, current_database() AS datname,
+                   '' AS rds_region,
                    '1' AS database_count,
                    CASE WHEN table_count = 0 THEN '0' ELSE '1' END AS variant_count,
                    md5(tables::text) AS schema_hash,
@@ -1038,6 +1315,7 @@ data:
           - attribute_columns:
             - datname
             - database_count
+            - rds_region
             - variant_count
             - schema_hash
             - schema_variants
@@ -1075,6 +1353,7 @@ data:
               FROM tables
             )
             SELECT 'db.schema' AS state_kind, current_database() AS datname,
+                   '' AS rds_region,
                    '1' AS database_count,
                    CASE WHEN table_count = 0 THEN '0' ELSE '1' END AS variant_count,
                    md5(tables::text) AS schema_hash,
@@ -1168,6 +1447,18 @@ data:
           - transform/db_monitoring_postgresql
           receivers:
           - sql_query/db_monitoring_postgresql_inventory_activity
+        logs/db_monitoring_postgresql_inventory_catalog:
+          exporters:
+          - coralogix/coralogix_db_monitoring_catalog
+          processors:
+          - memory_limiter
+          - resource/db_monitoring_postgresql_inventory
+          - resource/db_monitoring_postgresql_inventory_catalog_identity
+          - transform/db_monitoring_catalog
+          - transform/db_monitoring_postgresql_inventory_catalog_interval
+          receivers:
+          - sql_query/db_monitoring_postgresql_inventory_details
+          - sql_query/db_monitoring_postgresql_inventory_schema_inventory
         logs/db_monitoring_postgresql_inventory_queries:
           exporters:
           - coralogix/coralogix_db_monitoring_queries

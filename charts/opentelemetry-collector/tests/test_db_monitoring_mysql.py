@@ -10,6 +10,7 @@ PREFIX = "db_monitoring_mysql_"
 
 def mysql_values(*targets):
     settings = values()
+    settings["presets"]["otlpReceiver"] = {"enabled": False}
     settings["presets"]["dbMonitoring"]["mysql"] = targets
     settings["presets"]["coralogixExporter"] = {"enabled": True, "domain": "example.com"}
     return settings
@@ -17,9 +18,8 @@ def mysql_values(*targets):
 
 class MySQLMonitoringTests(unittest.TestCase):
     def test_mysql_uses_reference_schedules_and_routes_by_engine(self):
-        settings = mysql_values(target(querySamples={"enabled": True}, topQueries={"enabled": True},
-                                       catalog={"enabled": True}))
-        settings["presets"]["dbMonitoring"]["postgresql"] = [target(topQueries={"enabled": True}, catalog={"enabled": True})]
+        settings = mysql_values(target())
+        settings["presets"]["dbMonitoring"]["postgresql"] = [target()]
         config = render(settings)
         prefix = PREFIX + "orders"
         receivers = config["receivers"]
@@ -32,7 +32,16 @@ class MySQLMonitoringTests(unittest.TestCase):
             f"sql_query/{prefix}_schema": "5m",
         }
         self.assertEqual({name: receivers[name]["collection_interval"] for name in expected}, expected)
-        self.assertEqual(receivers[f"mysql/{prefix}_metrics"]["endpoint"], "orders.example.com:3306")
+        native = receivers[f"mysql/{prefix}_metrics"]
+        self.assertEqual(native["endpoint"], "orders.example.com:3306")
+        self.assertTrue(native["metrics"]["mysql.connection.count"]["enabled"])
+        connection_metric, = [
+            metric
+            for query in receivers[f"sql_query/{prefix}_health"]["queries"]
+            for metric in query["metrics"]
+            if metric["metric_name"] == "db.server.connection.count"
+        ]
+        self.assertEqual(connection_metric["attribute_columns"], ["database", "user", "state"])
         self.assertEqual(receivers[f"sql_query/{prefix}_schema"]["password"], "${env:ORDERS_PASSWORD}")
         self.assertEqual(receivers[f"sql_query/{prefix}_schema"]["additional_params"]["tls"], "true")
         queries = receivers[f"mysql/{prefix}_queries"]
@@ -44,6 +53,9 @@ class MySQLMonitoringTests(unittest.TestCase):
                              "max_query_sample_count": 1000}.items():
             self.assertEqual(queries["top_query_collection"][field], value)
         pipelines = config["service"]["pipelines"]
+        self.assertEqual({name for name in pipelines if prefix in name}, {
+            f"metrics/{prefix}", f"logs/{prefix}_queries", f"logs/{prefix}_catalog",
+        })
         for pipeline, subsystem in [
             (f"metrics/{prefix}", "mysql"),
             (f"logs/{prefix}_queries", "mysql-slow-queries"),
@@ -51,9 +63,12 @@ class MySQLMonitoringTests(unittest.TestCase):
         ]:
             exporters = [e for e in pipelines[pipeline]["exporters"] if e.startswith("coralogix/")]
             self.assertEqual([config["exporters"][e]["subsystem_name"] for e in exporters], [subsystem])
+            signal = pipeline.split("/")[0]
+            self.assertEqual(config["exporters"][exporters[0]][signal]["headers"]["cx-source-integration-type"], "infra-monitoring-db")
         catalog = next(e for e in pipelines[f"logs/{prefix}_catalog"]["exporters"] if e.startswith("coralogix/"))
         self.assertEqual(config["exporters"][catalog]["logs"]["headers"]["x-coralogix-ingress"],
                          "metadata-as-otlp-logs/v1")
+        self.assertEqual(config["exporters"][catalog]["logs"]["headers"]["cx-source-integration-type"], "infra-monitoring-db")
         self.assertIn("transform/db_monitoring_mysql_catalog", pipelines[f"logs/{prefix}_catalog"]["processors"])
         self.assertIn("transform/db_monitoring_catalog", pipelines["logs/db_monitoring_postgresql_orders_catalog"]["processors"])
 
@@ -71,12 +86,12 @@ class MySQLMonitoringTests(unittest.TestCase):
             receiver = config["receivers"][f"mysql/{prefix}_{kind}"]
             self.assertEqual(receiver["db_auth"], "aws_iam_db_auth/eu-west-1")
             self.assertNotIn("password", receiver)
-        for kind in ["health", "tables"]:
+        for kind in ["health", "tables", "details", "schema"]:
             receiver = config["receivers"][f"sql_query/{prefix}_{kind}"]
             self.assertEqual(receiver["username"], "catalog_reader")
             self.assertEqual(receiver["password"], "${env:CATALOG_PASSWORD}")
             self.assertNotIn("db_auth", receiver)
-            self.assertEqual(receiver["collection_interval"], "45s")
+            self.assertEqual(receiver["collection_interval"], "45s" if kind in {"health", "tables"} else "5m")
         top_queries = config["receivers"][f"mysql/{prefix}_queries"]
         self.assertTrue(top_queries["events"]["db.server.query_plan"]["enabled"])
         self.assertFalse(top_queries["events"]["db.server.query_sample"]["enabled"])
@@ -85,6 +100,54 @@ class MySQLMonitoringTests(unittest.TestCase):
         conditions = config["processors"][f"filter/{prefix}_own_queries"]["logs"]["log_record"]
         self.assertIn('attributes["user.name"] == "catalog_reader"', conditions)
         self.assertIn("aws_iam_db_auth/eu-west-1", config["service"]["extensions"])
+
+    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the chart Collector binary")
+    def test_mysql_catalog_aws_identity_and_fallbacks(self):
+        iam = {"aws_iam": {"region": "eu-west-1"}}
+        fallbacks = {"aws.rds.db_instance_identifier": "configured-instance", "cloud.account.id": "123456789012",
+                     "cloud.region": "eu-west-1", "cx.aws.rds.engine": "mysql"}
+        discovered = {**fallbacks, "aws.rds.db_instance_identifier": "connected-instance",
+                      "cloud.region": "eu-north-1", "cx.aws.rds.engine": "aurora-mysql"}
+        for host, auth, entity_id, aws_identity in [
+            ("inventory.abcdef.eu-north-1.rds.amazonaws.com", iam, "inventory", discovered),
+            ("inventory.cluster-ro-abcdef.eu-north-1.rds.amazonaws.com", iam, "production/orders", discovered),
+            ("inventory.proxy-abcdef.eu-north-1.rds.amazonaws.com", iam, "production/orders", discovered),
+            ("inventory.internal", iam, "production/orders", fallbacks),
+            ("inventory.abcdef.eu-north-1.rds.amazonaws.com", None, "production/orders", fallbacks),
+        ]:
+            with self.subTest(host=host, iam=bool(auth)):
+                item = target(auth=auth, resourceAttributes=fallbacks,
+                              sqlAuth={"username": "catalog_reader", "password": "${env:CATALOG_PASSWORD}"})
+                item["host"] = host
+                config = render(mysql_values(item))
+                prefix = PREFIX + "orders"
+                query = config["receivers"][f"sql_query/{prefix}_details"]["queries"][0]["sql"]
+                self.assertEqual("aurora_server_id" in query, bool(auth))
+                self.assertNotIn("{{", query)
+                instance = {"kind": "db.instance", "databases": "[]", "extensions": "[]",
+                            "replication_channels": "[]", "settings": "[]"}
+                if aws_identity == discovered:
+                    instance.update(rds_instance_identifier="connected-instance", rds_region="eu-north-1",
+                                    rds_engine="aurora-mysql")
+                records = collect_logs(config, config["service"]["pipelines"][f"logs/{prefix}_catalog"], [
+                    instance, {"kind": "db.schema", "schema_variants": "[]", "rds_region": instance.get("rds_region", "")},
+                ], [
+                    {"type": "json_parser", "parse_to": "attributes"},
+                    {"type": "move", "from": "attributes.kind", "to": "body"},
+                ])
+                actual = {}
+                for record in records:
+                    attrs = {entry["key"]: entry["value"] for entry in record["attributes"]}
+                    body = record["body"]["stringValue"]
+                    key = "db.instance.id" if body == "db.instance" else "db.schema.instance.id"
+                    identity = attrs["otel.entity.id"]["kvlistValue"]["values"]
+                    self.assertEqual(identity, [{"key": key, "value": {"stringValue": entity_id}}])
+                    self.assertEqual(attrs["cloud.provider"]["stringValue"], "aws")
+                    self.assertEqual(attrs["cloud.platform"]["stringValue"], "aws_rds")
+                    self.assertTrue({"rds_engine", "rds_region", "rds_instance_identifier"}.isdisjoint(attrs))
+                    actual[body] = {key: attrs[key]["stringValue"] for key in fallbacks}
+                self.assertEqual(actual, {"db.instance": aws_identity,
+                                          "db.schema": {**fallbacks, "cloud.region": aws_identity["cloud.region"]}})
 
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the chart Collector binary")
     def test_mysql_query_and_plan_events_keep_the_same_correlation_key(self):
@@ -122,6 +185,8 @@ class MySQLMonitoringTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 config = render(mysql_values(item))
                 pipeline = config["service"]["pipelines"][f"logs/{PREFIX}orders_{kind}"]
+                exporter, = [name for name in pipeline["exporters"] if name.startswith("coralogix/")]
+                self.assertEqual(config["exporters"][exporter]["logs"]["headers"]["cx-source-integration-type"], "infra-monitoring-db")
                 receiver = config["receivers"][pipeline["receivers"][0]]
                 records = collect_logs(config, pipeline, inputs, receiver["operators"],
                                        receiver_options={k: v for k, v in receiver.items() if k != "include"})
