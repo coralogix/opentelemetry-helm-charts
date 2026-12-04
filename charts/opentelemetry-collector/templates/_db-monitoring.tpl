@@ -251,7 +251,22 @@
 {{- $_ := include "opentelemetry-collector.addDbMonitoringMysql" (dict "root" $root "config" $config "generated" $generated) }}
 {{- end }}
 {{- $iamExtensions := keys $generated.extensions | sortAlpha }}
+{{- $databasePipelines := keys $generated.service.pipelines }}
 {{- $result := mustMergeOverwrite $generated $config }}
+{{- range $pipeline := $databasePipelines }}
+{{- $signal := first (splitList "/" $pipeline) }}
+{{- range (get $result.service.pipelines $pipeline | default dict).exporters }}
+{{- $type := first (splitList "/" .) }}
+{{- $settings := get $result.exporters . | default dict }}
+{{- $headers := dict "headers" (dict "cx-source-integration-type" "infra-monitoring-db") }}
+{{- if eq $type "coralogix" }}
+{{- /* Explicit signal endpoints bypass domain settings. */}}
+{{- $_ := set $result.exporters . (mustMergeOverwrite $settings (dict "domain_settings" $headers $signal (deepCopy $headers))) }}
+{{- else if or (has $type (list "otlp" "otlp_grpc" "otlphttp" "otlp_http")) (kindIs "map" (get $settings "headers")) }}
+{{- $_ := set $result.exporters . (mustMergeOverwrite $settings $headers) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if $iamExtensions }}
 {{- $_ := set $result.service "extensions" (concat ($result.service.extensions | default list) $iamExtensions | uniq) }}
 {{- end }}

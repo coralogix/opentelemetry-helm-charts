@@ -146,37 +146,78 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertEqual(config["receivers"][f"postgresql/{PREFIX}orders_metrics"]["endpoint"], "[2001:db8::1]:5432")
         self.assertEqual(config["receivers"][f"sql_query/{PREFIX}orders_health"]["host"], item["host"])
 
-    def test_database_logs_route_each_coralogix_destination_without_changing_normal_logs(self):
-        configured = values(target(catalog={"enabled": True}, topQueries={"enabled": True}))
+    def test_database_pipelines_tag_each_coralogix_destination(self):
+        configured = values(target(rdsLogs={"enabled": True, "region": "eu-west-1"}))
         configured["presets"]["coralogixExporter"] = {
             "enabled": True, "domain": "example.com", "privateKey": "${env:CX_KEY}",
             "additionalEndpoints": [{"enabled": True, "name": "secondary", "domain": "other.example.com", "privateKey": "${env:SECOND_KEY}"}],
         }
         config = render(configured)
-        regular = config["service"]["pipelines"]["logs"]["exporters"]
-        catalog = config["service"]["pipelines"][f"logs/{PREFIX}orders_catalog"]["exporters"]
-        queries = config["service"]["pipelines"][f"logs/{PREFIX}orders_queries"]["exporters"]
-        self.assertIn("coralogix", regular)
-        self.assertIn("debug", queries)
-        self.assertIn("debug", catalog)
+        pipelines = config["service"]["pipelines"]
         for source in ["coralogix", "coralogix/secondary"]:
             original = config["exporters"][source]
-            for kind, exporters in [("catalog", catalog), ("queries", queries)]:
-                clone = f"coralogix/{source.split('/')[-1]}_db_monitoring_{kind}"
-                self.assertIn(clone, exporters)
-                self.assertNotIn(source, exporters)
-                self.assertNotIn(clone, regular)
-                settings = config["exporters"][clone]
+            for signal, pipeline, kind in [
+                ("metrics", f"metrics/{PREFIX}orders", "metrics"),
+                ("logs", f"logs/{PREFIX}orders_catalog", "catalog"),
+                ("logs", f"logs/{PREFIX}orders_queries", "queries"),
+                ("logs", f"logs/{PREFIX}orders_activity", "queries"),
+                ("logs", f"logs/{PREFIX}orders_rds_plans", "queries"),
+            ]:
+                exporters = pipelines[pipeline]["exporters"]
+                regular = pipelines[signal]["exporters"]
+                self.assertIn(source, regular)
+                self.assertIn("debug", exporters)
+                exporter = source if kind == "metrics" else f"coralogix/{source.split('/')[-1]}_db_monitoring_{kind}"
+                self.assertIn(exporter, exporters)
+                if kind != "metrics":
+                    self.assertNotIn(source, exporters)
+                    self.assertNotIn(exporter, regular)
+                settings = config["exporters"][exporter]
                 self.assertEqual(settings["domain"], original["domain"])
                 self.assertEqual(settings["private_key"], original["private_key"])
-                self.assertEqual(settings["subsystem_name_attributes"], [])
+                self.assertEqual(settings["domain_settings"]["headers"]["cx-source-integration-type"], "infra-monitoring-db")
+                headers = settings[signal]["headers"]
+                self.assertEqual(headers["cx-source-integration-type"], "infra-monitoring-db")
+                self.assertEqual(headers["X-Coralogix-Distribution"], original[signal]["headers"]["X-Coralogix-Distribution"])
+                if kind != "metrics":
+                    self.assertEqual(settings["subsystem_name_attributes"], [])
                 if kind == "catalog":
-                    self.assertEqual(settings["logs"]["headers"]["x-coralogix-ingress"], "metadata-as-otlp-logs/v1")
+                    self.assertEqual(headers["x-coralogix-ingress"], "metadata-as-otlp-logs/v1")
                     self.assertEqual(settings["application_name_attributes"], [])
-                else:
+                elif kind == "queries":
                     self.assertEqual(settings["subsystem_name"], "postgresql-slow-queries")
                     self.assertEqual(settings["application_name_attributes"], original["application_name_attributes"])
-                    self.assertEqual(settings["logs"], original["logs"])
+                else:
+                    self.assertEqual(settings["subsystem_name"], original["subsystem_name"])
+                    self.assertEqual(settings["subsystem_name_attributes"], original["subsystem_name_attributes"])
+
+    def test_standalone_database_examples_tag_all_exporters(self):
+        for example in ("db-monitoring", "db-monitoring-mysql"):
+            with self.subTest(example=example):
+                settings = yaml.safe_load((CHART / "examples" / example / "values.yaml").read_text())
+                config = render(settings)
+                self.assertIn("coralogix", config["service"]["pipelines"]["metrics"]["exporters"])
+                for name, exporter in config["exporters"].items():
+                    self.assertEqual(exporter.get("domain_settings", {}).get("headers", {}).get(
+                        "cx-source-integration-type"), "infra-monitoring-db", name)
+
+    def test_database_otlp_exporters_add_headers_in_place(self):
+        configured = values(target())
+        configured["presets"]["otlpExporter"] = {
+            "enabled": True, "endpoint": "gateway.example.com:4317", "headers": {"x-existing": "grpc"},
+        }
+        configured["config"] = {
+            "exporters": {"otlp_http/backup": {"endpoint": "https://backup.example.com", "headers": {"x-existing": "http"}}},
+            "service": {"pipelines": {signal: {"exporters": ["debug", "otlp_http/backup"]} for signal in ["logs", "metrics"]}},
+        }
+        config = render(configured)
+        for exporter, header in [("otlp_grpc", "grpc"), ("otlp_http/backup", "http")]:
+            self.assertEqual(config["exporters"][exporter]["headers"], {
+                "x-existing": header, "cx-source-integration-type": "infra-monitoring-db",
+            })
+        pipelines = config["service"]["pipelines"]
+        self.assertEqual(pipelines[f"metrics/{PREFIX}orders"]["exporters"], pipelines["metrics"]["exporters"])
+        self.assertEqual(pipelines[f"logs/{PREFIX}orders_catalog"]["exporters"], pipelines["logs"]["exporters"])
 
     def test_receiver_schedules_and_plan_cache_can_be_set_independently(self):
         configured = values(target(

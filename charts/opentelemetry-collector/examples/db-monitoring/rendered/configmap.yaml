@@ -21,6 +21,8 @@ data:
         - service.namespace
         domain: coralogix.com
         domain_settings:
+          headers:
+            cx-source-integration-type: infra-monitoring-db
           keepalive:
             enabled: true
             permit_without_stream: false
@@ -32,6 +34,7 @@ data:
         metrics:
           headers:
             X-Coralogix-Distribution: helm-otel-integration/
+            cx-source-integration-type: infra-monitoring-db
         private_key: ${env:CORALOGIX_PRIVATE_KEY}
         profiles:
           headers:
@@ -63,6 +66,8 @@ data:
         application_name_attributes: []
         domain: coralogix.com
         domain_settings:
+          headers:
+            cx-source-integration-type: infra-monitoring-db
           keepalive:
             enabled: true
             permit_without_stream: false
@@ -71,6 +76,7 @@ data:
         logs:
           headers:
             X-Coralogix-Distribution: helm-otel-integration/
+            cx-source-integration-type: infra-monitoring-db
             x-coralogix-ingress: metadata-as-otlp-logs/v1
         metrics:
           headers:
@@ -103,6 +109,8 @@ data:
         - service.namespace
         domain: coralogix.com
         domain_settings:
+          headers:
+            cx-source-integration-type: infra-monitoring-db
           keepalive:
             enabled: true
             permit_without_stream: false
@@ -111,6 +119,7 @@ data:
         logs:
           headers:
             X-Coralogix-Distribution: helm-otel-integration/
+            cx-source-integration-type: infra-monitoring-db
         metrics:
           headers:
             X-Coralogix-Distribution: helm-otel-integration/

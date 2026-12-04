@@ -64,6 +64,10 @@ presets:
 config:
   exporters:
     debug: null
+    coralogix:
+      domain_settings:
+        headers:
+          cx-source-integration-type: infra-monitoring-db
   service:
     pipelines:
       logs:

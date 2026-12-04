@@ -62,9 +62,12 @@ class MySQLMonitoringTests(unittest.TestCase):
         ]:
             exporters = [e for e in pipelines[pipeline]["exporters"] if e.startswith("coralogix/")]
             self.assertEqual([config["exporters"][e]["subsystem_name"] for e in exporters], [subsystem])
+            signal = pipeline.split("/")[0]
+            self.assertEqual(config["exporters"][exporters[0]][signal]["headers"]["cx-source-integration-type"], "infra-monitoring-db")
         catalog = next(e for e in pipelines[f"logs/{prefix}_catalog"]["exporters"] if e.startswith("coralogix/"))
         self.assertEqual(config["exporters"][catalog]["logs"]["headers"]["x-coralogix-ingress"],
                          "metadata-as-otlp-logs/v1")
+        self.assertEqual(config["exporters"][catalog]["logs"]["headers"]["cx-source-integration-type"], "infra-monitoring-db")
         self.assertIn("transform/db_monitoring_mysql_catalog", pipelines[f"logs/{prefix}_catalog"]["processors"])
         self.assertIn("transform/db_monitoring_catalog", pipelines["logs/db_monitoring_postgresql_orders_catalog"]["processors"])
 
@@ -180,6 +183,8 @@ class MySQLMonitoringTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 config = render(mysql_values(item))
                 pipeline = config["service"]["pipelines"][f"logs/{PREFIX}orders_{kind}"]
+                exporter, = [name for name in pipeline["exporters"] if name.startswith("coralogix/")]
+                self.assertEqual(config["exporters"][exporter]["logs"]["headers"]["cx-source-integration-type"], "infra-monitoring-db")
                 receiver = config["receivers"][pipeline["receivers"][0]]
                 records = collect_logs(config, pipeline, inputs, receiver["operators"],
                                        receiver_options={k: v for k, v in receiver.items() if k != "include"})

@@ -6,7 +6,7 @@
 
 - [Change] Enable query samples, top queries with estimated plans, and catalog snapshots by default for PostgreSQL and MySQL. PostgreSQL also enables activity snapshots and shows idle sessions for one collection interval after they become idle. Server logs are opt-in.
 - [Feat] Default the cloud provider and platform for RDS and Aurora on PostgreSQL and MySQL. With IAM auth, discover the AWS instance ID, engine, and region for instance catalog records, with fallbacks in `resourceAttributes`. Link instance and schema records using the direct endpoint ID or `instanceId`.
-- [Feat] Report client connections with `database`, `user`, and `state` labels in `db.server.connection.count` for PostgreSQL and MySQL.
+- [Feat] Report client connections with `database`, `user`, and `state` labels in `db.server.connection.count` for PostgreSQL and MySQL. Tag DB monitoring exports with `cx-source-integration-type=infra-monitoring-db`.
 
 ### v0.143.13 / 2026-12-03
 
