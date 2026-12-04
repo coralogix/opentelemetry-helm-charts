@@ -148,6 +148,7 @@ class DbMonitoringTests(unittest.TestCase):
 
     def test_database_pipelines_tag_each_coralogix_destination(self):
         configured = values(target(rdsLogs={"enabled": True, "region": "eu-west-1"}))
+        configured["presets"]["otlpReceiver"] = {"enabled": False}
         configured["presets"]["coralogixExporter"] = {
             "enabled": True, "domain": "example.com", "privateKey": "${env:CX_KEY}",
             "additionalEndpoints": [{"enabled": True, "name": "secondary", "domain": "other.example.com", "privateKey": "${env:SECOND_KEY}"}],
@@ -164,14 +165,13 @@ class DbMonitoringTests(unittest.TestCase):
                 ("logs", f"logs/{PREFIX}orders_rds_plans", "queries"),
             ]:
                 exporters = pipelines[pipeline]["exporters"]
-                regular = pipelines[signal]["exporters"]
-                self.assertIn(source, regular)
                 self.assertIn("debug", exporters)
                 exporter = source if kind == "metrics" else f"coralogix/{source.split('/')[-1]}_db_monitoring_{kind}"
                 self.assertIn(exporter, exporters)
-                if kind != "metrics":
+                if kind == "metrics":
+                    self.assertIn(source, pipelines["metrics"]["exporters"])
+                else:
                     self.assertNotIn(source, exporters)
-                    self.assertNotIn(exporter, regular)
                 settings = config["exporters"][exporter]
                 self.assertEqual(settings["domain"], original["domain"])
                 self.assertEqual(settings["private_key"], original["private_key"])
@@ -203,6 +203,7 @@ class DbMonitoringTests(unittest.TestCase):
 
     def test_database_otlp_exporters_add_headers_in_place(self):
         configured = values(target())
+        configured["presets"]["otlpReceiver"] = {"enabled": False}
         configured["presets"]["otlpExporter"] = {
             "enabled": True, "endpoint": "gateway.example.com:4317", "headers": {"x-existing": "grpc"},
         }
@@ -217,7 +218,36 @@ class DbMonitoringTests(unittest.TestCase):
             })
         pipelines = config["service"]["pipelines"]
         self.assertEqual(pipelines[f"metrics/{PREFIX}orders"]["exporters"], pipelines["metrics"]["exporters"])
-        self.assertEqual(pipelines[f"logs/{PREFIX}orders_catalog"]["exporters"], pipelines["logs"]["exporters"])
+        self.assertCountEqual(pipelines[f"logs/{PREFIX}orders_catalog"]["exporters"],
+                              ["debug", "otlp_http/backup", "otlp_grpc"])
+
+    def test_render_rejects_dbm_exporters_shared_with_other_telemetry(self):
+        dedicated = yaml.safe_load((CHART / "examples/db-monitoring/values.yaml").read_text())
+        shared = copy.deepcopy(dedicated)
+        shared["presets"]["hostMetrics"] = {"enabled": True}
+        otlp = values(target())
+        otlp["presets"]["otlpReceiver"] = {"enabled": False}
+        otlp["config"] = {
+            "receivers": {"otlp/application": {"protocols": {"grpc": {"endpoint": "0.0.0.0:4317"}}}},
+            "exporters": {"otlp_grpc/gateway": {"endpoint": "gateway.example.com:4317"}},
+            "service": {"pipelines": {
+                "metrics": {"exporters": ["debug", "otlp_grpc/gateway"]},
+                "traces": {"receivers": ["otlp/application"], "exporters": ["debug", "otlp_grpc/gateway"]},
+            }},
+        }
+        error = "[ERROR] presets.dbMonitoring shares exporter"
+        for label, settings, expected in [
+            ("collector self metrics only", dedicated, None),
+            ("shared Coralogix metrics exporter", shared, f'{error} "coralogix" with pipeline "metrics"'),
+            ("shared OTLP exporter across signals", otlp, f'{error} "otlp_grpc/gateway" with pipeline "traces"'),
+        ]:
+            with self.subTest(label=label):
+                if expected:
+                    with self.assertRaises(ValueError) as raised:
+                        render(settings)
+                    self.assertIn(expected, str(raised.exception))
+                else:
+                    render(settings)
 
     def test_receiver_schedules_and_plan_cache_can_be_set_independently(self):
         configured = values(target(
@@ -454,6 +484,7 @@ class DbMonitoringTests(unittest.TestCase):
                      "logStreams": ["billing-reader"], "pollInterval": "15s", "initialLookback": "2m"},
         )
         configured = values(target(), inventory, billing)
+        configured["presets"]["otlpReceiver"] = {"enabled": False}
         configured["presets"]["coralogixExporter"] = {"enabled": True, "domain": "example.com"}
         config = render(configured)
         receivers = {key: entry for key, entry in config["receivers"].items() if key.startswith("aws_cloudwatch/")}

@@ -102,6 +102,8 @@ Set `enabled: false` in a target's collection settings to turn that collection o
 collection is opt-in.
 For a dedicated DB collector, disable OTLP and autoscaling. Use `rollout.strategy: Recreate`
 to avoid overlapping collectors during upgrades. Upgrades will have a short collection gap.
+Helm fails to render when a DB monitoring exporter could tag other telemetry with the DB
+monitoring header. The Collector's built-in self-scrape can share that exporter.
 The PostgreSQL preset supports password and AWS IAM database authentication.
 
 #### PostgreSQL
@@ -110,6 +112,8 @@ The PostgreSQL preset supports password and AWS IAM database authentication.
 mode: deployment
 replicaCount: 1
 presets:
+  otlpReceiver:
+    enabled: false
   dbMonitoring:
     enabled: true
     postgresql:

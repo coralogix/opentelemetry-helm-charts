@@ -78,6 +78,49 @@
 [WARNING] The variable "presets.coralogixExporter.pipeline" is deprecated. Use the variable "presets.coralogixExporter.pipelines" instead. If both are present, then the "presets.coralogixExporter.pipelines" will take a precedence.
 {{- end }}
 
+{{- if and .Values.presets.dbMonitoring.enabled .Values.configMap.create }}
+{{- $configTemplate := ternary "opentelemetry-collector.daemonsetConfig" "opentelemetry-collector.deploymentConfig" (eq .Values.mode "daemonset") }}
+{{- $config := include $configTemplate . | fromYaml }}
+{{- $dbExporters := dict }}
+{{- $dbPipeline := "^(logs|metrics)/db_monitoring_(postgresql|mysql)_" }}
+{{- range $name, $pipeline := $config.service.pipelines }}
+{{- if regexMatch $dbPipeline $name }}
+{{- range $pipeline.exporters }}
+{{- $_ := set $dbExporters . true }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $dbExporters }}
+{{- $selfMetrics := dict }}
+{{- if .Values.presets.collectorMetrics.enabled }}
+{{- $collectorMetrics := include "opentelemetry-collector.collectorMetricsConfig" . | fromYaml }}
+{{- $selfMetrics = ($collectorMetrics.receivers).prometheus | default dict }}
+{{- end }}
+{{- range $name, $pipeline := $config.service.pipelines }}
+{{- $signal := first (splitList "/" $name) }}
+{{- $selfScrape := and (eq $signal "metrics") $selfMetrics (deepEqual $pipeline.receivers (list "prometheus")) (deepEqual $config.receivers.prometheus $selfMetrics) }}
+{{- if and (not (regexMatch $dbPipeline $name)) (not $selfScrape) }}
+{{- range $exporter := $pipeline.exporters }}
+{{- if hasKey $dbExporters $exporter }}
+{{- $settings := get $config.exporters $exporter | default dict }}
+{{- $headers := $settings.headers | default dict }}
+{{- if eq (first (splitList "/" $exporter)) "coralogix" }}
+{{- $signalSettings := get $settings $signal | default dict }}
+{{- $headers = $signalSettings.headers | default dict }}
+{{- if and $settings.domain (not $signalSettings.endpoint) }}
+{{- $headers = merge (deepCopy $headers) (($settings.domain_settings).headers | default dict) }}
+{{- end }}
+{{- end }}
+{{- if and (kindIs "map" $headers) (eq (get $headers "cx-source-integration-type") "infra-monitoring-db") }}
+{{- fail (printf "[ERROR] presets.dbMonitoring shares exporter %q with pipeline %q. This pipeline can send telemetry with the DBM header. Run DB monitoring in a dedicated Collector." $exporter $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{- $batch := .Values.presets.batch }}
 {{- if and $batch $batch.enabled }}
 {{- $targets := list }}

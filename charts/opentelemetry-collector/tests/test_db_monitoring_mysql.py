@@ -10,6 +10,7 @@ PREFIX = "db_monitoring_mysql_"
 
 def mysql_values(*targets):
     settings = values()
+    settings["presets"]["otlpReceiver"] = {"enabled": False}
     settings["presets"]["dbMonitoring"]["mysql"] = targets
     settings["presets"]["coralogixExporter"] = {"enabled": True, "domain": "example.com"}
     return settings
