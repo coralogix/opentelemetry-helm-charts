@@ -1,4 +1,48 @@
 # PostgreSQL receivers and transforms. Connections and pipeline IDs come from the preset.
+awsIdentity: |
+  aws_lookup AS (
+    -- Select the SQL text before parsing vendor-only functions.
+    SELECT CASE
+      WHEN pg_catalog.has_function_privilege(
+        pg_catalog.to_regprocedure('pg_catalog.aurora_db_instance_identifier()'), 'EXECUTE')
+      THEN CASE WHEN pg_catalog.has_function_privilege(
+        pg_catalog.to_regprocedure('pg_catalog.aurora_global_db_instance_status()'), 'EXECUTE')
+        THEN $aurora$
+          SELECT instance_id, (
+            SELECT min(aws_region)
+            FROM pg_catalog.aurora_global_db_instance_status()
+            WHERE server_id = instance.instance_id AND aws_region <> ''
+            HAVING count(DISTINCT aws_region) = 1
+          ) AS region
+          FROM (SELECT pg_catalog.aurora_db_instance_identifier() AS instance_id) AS instance
+        $aurora$
+        ELSE 'SELECT pg_catalog.aurora_db_instance_identifier() AS instance_id, NULL::text AS region'
+      END
+      WHEN EXISTS (
+        SELECT 1 FROM pg_catalog.pg_extension e
+        JOIN pg_catalog.pg_depend d ON d.refobjid = e.oid AND d.refclassid = 'pg_catalog.pg_extension'::regclass
+        JOIN pg_catalog.pg_proc p ON p.oid = d.objid AND d.classid = 'pg_catalog.pg_proc'::regclass
+        WHERE e.extname = 'rds_tools' AND d.deptype = 'e'
+          AND p.pronamespace = pg_catalog.to_regnamespace('rds_tools')
+          AND p.proname = 'db_instance_identifier' AND p.pronargs = 0
+          AND pg_catalog.has_schema_privilege(p.pronamespace, 'USAGE')
+          AND pg_catalog.has_function_privilege(p.oid, 'EXECUTE')
+      ) THEN 'SELECT rds_tools.db_instance_identifier() AS instance_id, NULL::text AS region'
+    END AS sql,
+    CASE
+      WHEN pg_catalog.to_regprocedure('pg_catalog.aurora_version()') IS NOT NULL
+        OR pg_catalog.to_regprocedure('pg_catalog.aurora_db_instance_identifier()') IS NOT NULL
+      THEN 'aurora-postgresql'
+      WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'rds_tools') THEN 'postgres'
+    END AS engine
+  ), aws_identity AS (
+    SELECT CASE WHEN sql IS NOT NULL THEN (
+      SELECT to_jsonb(identity)
+      FROM XMLTABLE('/row' PASSING pg_catalog.query_to_xml(sql, false, true, '')
+        COLUMNS instance_id text PATH 'instance_id', region text PATH 'region') AS identity
+    ) END AS metadata, engine
+    FROM aws_lookup
+  )
 receivers:
   performance:
     transport: tcp
@@ -193,49 +237,7 @@ receivers:
     queries:
     - sql: |
         {{- if .awsIAM }}
-        -- Select the SQL text before parsing vendor-only functions.
-        WITH aws_lookup AS (
-          SELECT CASE
-            WHEN pg_catalog.has_function_privilege(
-              pg_catalog.to_regprocedure('pg_catalog.aurora_db_instance_identifier()'), 'EXECUTE')
-            THEN CASE WHEN pg_catalog.has_function_privilege(
-              pg_catalog.to_regprocedure('pg_catalog.aurora_global_db_instance_status()'), 'EXECUTE')
-              THEN $aurora$
-                SELECT instance_id, (
-                  SELECT min(aws_region)
-                  FROM pg_catalog.aurora_global_db_instance_status()
-                  WHERE server_id = instance.instance_id AND aws_region <> ''
-                  HAVING count(DISTINCT aws_region) = 1
-                ) AS region
-                FROM (SELECT pg_catalog.aurora_db_instance_identifier() AS instance_id) AS instance
-              $aurora$
-              ELSE 'SELECT pg_catalog.aurora_db_instance_identifier() AS instance_id, NULL::text AS region'
-            END
-            WHEN EXISTS (
-              SELECT 1 FROM pg_catalog.pg_extension e
-              JOIN pg_catalog.pg_depend d ON d.refobjid = e.oid AND d.refclassid = 'pg_catalog.pg_extension'::regclass
-              JOIN pg_catalog.pg_proc p ON p.oid = d.objid AND d.classid = 'pg_catalog.pg_proc'::regclass
-              WHERE e.extname = 'rds_tools' AND d.deptype = 'e'
-                AND p.pronamespace = pg_catalog.to_regnamespace('rds_tools')
-                AND p.proname = 'db_instance_identifier' AND p.pronargs = 0
-                AND pg_catalog.has_schema_privilege(p.pronamespace, 'USAGE')
-                AND pg_catalog.has_function_privilege(p.oid, 'EXECUTE')
-            ) THEN 'SELECT rds_tools.db_instance_identifier() AS instance_id, NULL::text AS region'
-          END AS sql,
-          CASE
-            WHEN pg_catalog.to_regprocedure('pg_catalog.aurora_version()') IS NOT NULL
-              OR pg_catalog.to_regprocedure('pg_catalog.aurora_db_instance_identifier()') IS NOT NULL
-            THEN 'aurora-postgresql'
-            WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'rds_tools') THEN 'postgres'
-          END AS engine
-        ), aws_identity AS (
-          SELECT CASE WHEN sql IS NOT NULL THEN (
-            SELECT to_jsonb(identity)
-            FROM XMLTABLE('/row' PASSING pg_catalog.query_to_xml(sql, false, true, '')
-              COLUMNS instance_id text PATH 'instance_id', region text PATH 'region') AS identity
-          ) END AS metadata, engine
-          FROM aws_lookup
-        )
+        WITH {{ .awsIdentity | trim }}
         {{- end }}
         SELECT 'db.instance' AS state_kind,
                current_setting('server_version') AS db_version,
@@ -281,7 +283,8 @@ receivers:
     initial_delay: 3m
     queries:
     - sql: |
-        WITH t AS (
+        WITH {{ if .awsIAM }}{{ .awsIdentity | trim }},
+        {{ end -}}t AS (
           SELECT c.oid, n.nspname AS schema, c.relname AS name, c.reloptions AS options,
                  CASE c.relkind WHEN 'r' THEN 'table' WHEN 'p' THEN 'partitioned_table'
                                 WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized_view' END AS kind
@@ -313,6 +316,11 @@ receivers:
           FROM tables
         )
         SELECT 'db.schema' AS state_kind, current_database() AS datname,
+               {{- if .awsIAM }}
+               COALESCE(NULLIF(metadata->>'region', ''), {{ .endpointRegion | squote }}) AS rds_region,
+               {{- else }}
+               '' AS rds_region,
+               {{- end }}
                '1' AS database_count,
                CASE WHEN table_count = 0 THEN '0' ELSE '1' END AS variant_count,
                md5(tables::text) AS schema_hash,
@@ -321,11 +329,15 @@ receivers:
                  'databases', json_build_array(current_database()),
                  'table_count', table_count, 'truncated', truncated, 'tables', tables))::text END AS schema_variants
         FROM snapshot
+        {{- if .awsIAM }}
+        CROSS JOIN aws_identity
+        {{- end }}
       logs:
       - body_column: state_kind
         attribute_columns:
         - datname
         - database_count
+        - rds_region
         - variant_count
         - schema_hash
         - schema_variants
@@ -476,7 +488,7 @@ processors:
       - set(attributes["db.system.version"], attributes["db_version"]) where body == "db.instance"
       - set(attributes["db.role"], attributes["db_role"]) where body == "db.instance"
       - set(attributes["aws.rds.db_instance_identifier"], attributes["rds_instance_identifier"]) where body == "db.instance" and attributes["rds_instance_identifier"] != nil and attributes["rds_instance_identifier"] != ""
-      - set(attributes["cloud.region"], attributes["rds_region"]) where body == "db.instance" and attributes["rds_region"] != nil and attributes["rds_region"] != ""
+      - set(attributes["cloud.region"], attributes["rds_region"]) where attributes["rds_region"] != nil and attributes["rds_region"] != ""
       - set(attributes["cx.aws.rds.engine"], attributes["rds_engine"]) where body == "db.instance" and attributes["rds_engine"] != nil and attributes["rds_engine"] != ""
       - set(attributes["db.start_time"], attributes["db_start_time"]) where body == "db.instance"
       - set(attributes["db.max_connections"], attributes["max_connections"]) where body == "db.instance"

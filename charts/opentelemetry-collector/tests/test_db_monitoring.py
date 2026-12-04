@@ -342,15 +342,17 @@ class DbMonitoringTests(unittest.TestCase):
         iam = target("iam", auth={"aws_iam": {"region": "us-east-1"}})
         iam["host"] = "inventory.cluster-abcdefghijkl.eu-west-1.rds.amazonaws.com"
         receivers = render(values(target(), iam))["receivers"]
-        password_query = receivers[f"sql_query/{PREFIX}orders_details"]["queries"][0]["sql"]
-        iam_query = receivers[f"sql_query/{PREFIX}iam_details"]["queries"][0]["sql"]
-        for function in ["aurora_db_instance_identifier()", "rds_tools.db_instance_identifier()",
-                         "aurora_global_db_instance_status()"]:
-            self.assertNotIn(function, password_query)
-            self.assertIn(function, iam_query)
-        self.assertIn("'eu-west-1') AS rds_region", iam_query)
-        self.assertNotIn("'us-east-1'", iam_query)
-        self.assertNotIn("'inventory') AS rds_instance_identifier", iam_query)
+        for kind in ["details", "schema_postgres"]:
+            with self.subTest(kind=kind):
+                password_query = receivers[f"sql_query/{PREFIX}orders_{kind}"]["queries"][0]["sql"]
+                iam_query = receivers[f"sql_query/{PREFIX}iam_{kind}"]["queries"][0]["sql"]
+                for function in ["aurora_db_instance_identifier()", "rds_tools.db_instance_identifier()",
+                                 "aurora_global_db_instance_status()"]:
+                    self.assertNotIn(function, password_query)
+                    self.assertIn(function, iam_query)
+                self.assertIn("'eu-west-1') AS rds_region", iam_query)
+                self.assertNotIn("'us-east-1'", iam_query)
+                self.assertNotIn("'inventory') AS rds_instance_identifier", iam_query)
 
     def test_auth_applies_to_every_receiver_for_each_target(self):
         features = {
@@ -656,7 +658,10 @@ WITH pg_stat_activity(backend_type, datname, usename, state) AS (VALUES
             {**instance, "scenario": "discovered", "rds_engine": "aurora-postgresql", "rds_region": "eu-north-1",
              "rds_instance_identifier": "connected-instance"},
             {**instance, "scenario": "fallback", "rds_engine": "", "rds_region": "", "rds_instance_identifier": ""},
-            {"kind": "db.schema", "scenario": "schema", "datname": "postgres", "schema_variants": "[]"},
+            {"kind": "db.schema", "scenario": "schema-discovered", "datname": "postgres", "schema_variants": "[]",
+             "rds_region": "eu-north-1"},
+            {"kind": "db.schema", "scenario": "schema-fallback", "datname": "postgres", "schema_variants": "[]",
+             "rds_region": ""},
         ], [
             {"type": "json_parser", "parse_to": "attributes"},
             {"type": "move", "from": "attributes.kind", "to": "body"},
@@ -665,15 +670,26 @@ WITH pg_stat_activity(backend_type, datname, usename, state) AS (VALUES
             "discovered": {"cx.aws.rds.engine": "aurora-postgresql", "cloud.region": "eu-north-1",
                            "aws.rds.db_instance_identifier": "connected-instance"},
             "fallback": fallbacks,
-            "schema": fallbacks,
+            "schema-discovered": {**fallbacks, "cloud.region": "eu-north-1"},
+            "schema-fallback": fallbacks,
         }
         actual = {}
+        identities = {}
         for record in records:
             attrs = {entry["key"]: entry["value"] for entry in record["attributes"]}
-            self.assertEqual(attrs["cloud.account.id"]["stringValue"], "123456789012")
             self.assertTrue({"rds_engine", "rds_region", "rds_instance_identifier"}.isdisjoint(attrs))
-            actual[attrs["scenario"]["stringValue"]] = {key: attrs[key]["stringValue"] for key in fallbacks}
+            scenario = attrs["scenario"]["stringValue"]
+            actual[scenario] = {key: attrs[key]["stringValue"] for key in fallbacks}
+            identity_key = "db.schema.instance.id" if scenario.startswith("schema-") else "db.instance.id"
+            identity = {entry["key"]: entry["value"]["stringValue"]
+                        for entry in attrs["otel.entity.id"]["kvlistValue"]["values"]}
+            identities[scenario] = (identity[identity_key], attrs["cloud.account.id"]["stringValue"],
+                                    attrs["cloud.region"]["stringValue"])
         self.assertEqual(actual, expected)
+        self.assertEqual(identities["discovered"], ("production/orders", "123456789012", "eu-north-1"))
+        self.assertEqual(identities["schema-discovered"], identities["discovered"])
+        self.assertEqual(identities["fallback"], ("production/orders", "123456789012", "eu-west-1"))
+        self.assertEqual(identities["schema-fallback"], identities["fallback"])
 
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
     def test_catalog_events_report_their_receiver_interval(self):

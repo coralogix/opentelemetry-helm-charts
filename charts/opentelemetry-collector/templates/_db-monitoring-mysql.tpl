@@ -148,10 +148,8 @@
 {{- $receiver := printf "sql_query/%s_%s" $id $kind }}
 {{- $timing := get $options $kind }}
 {{- $receiverConfig := deepCopy (get $mysql.receivers $kind) }}
-{{- if eq $kind "details" }}
 {{- $query := first $receiverConfig.queries }}
 {{- $_ := set $query "sql" (tpl $query.sql (merge (dict "Template" $.root.Template) $lookup) | trimPrefix "\n") }}
-{{- end }}
 {{- $_ := set $generated.receivers $receiver (mustMergeOverwrite $receiverConfig $sql $timing) }}
 {{- $receivers = append $receivers $receiver }}
 {{- $interval := dig $receiver "collection_interval" $timing.collection_interval ($config.receivers | default dict) }}

@@ -215,7 +215,8 @@
 {{- $detailsConfig := deepCopy $postgresql.receivers.details }}
 {{- $query := first $detailsConfig.queries }}
 {{- $lookup := include "opentelemetry-collector.dbMonitoringAwsCatalogLookup" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
-{{- $_ := set $query "sql" (tpl $query.sql (merge (dict "Template" $root.Template) $lookup) | trimPrefix "\n") }}
+{{- $queryContext := merge (dict "Template" $root.Template "awsIdentity" $postgresql.awsIdentity) $lookup }}
+{{- $_ := set $query "sql" (tpl $query.sql $queryContext | trimPrefix "\n") }}
 {{- $_ := set $generated.receivers $details (mustMergeOverwrite $detailsConfig $sql $options.details) }}
 {{- $receivers := list $details }}
 {{- $receiverOverrides := $config.receivers | default dict }}
@@ -223,6 +224,8 @@
 {{- $setInterval := "set(attributes[\"otel.entity.interval\"], Milliseconds(Duration(%s))) where %s" }}
 {{- $intervalStatements := list (printf $setInterval (toJson $detailsInterval) `body == "db.instance"`) }}
 {{- $schemaDefaults := deepCopy $postgresql.receivers.schema }}
+{{- $schemaQuery := first $schemaDefaults.queries }}
+{{- $_ := set $schemaQuery "sql" (tpl $schemaQuery.sql $queryContext) }}
 {{- if $rds }}
 {{- $_ := set $schemaDefaults "initial_delay" "30s" }}
 {{- end }}

@@ -350,8 +350,8 @@ data:
           - set(attributes["aws.rds.db_instance_identifier"], attributes["rds_instance_identifier"])
             where body == "db.instance" and attributes["rds_instance_identifier"] != nil
             and attributes["rds_instance_identifier"] != ""
-          - set(attributes["cloud.region"], attributes["rds_region"]) where body == "db.instance"
-            and attributes["rds_region"] != nil and attributes["rds_region"] != ""
+          - set(attributes["cloud.region"], attributes["rds_region"]) where attributes["rds_region"]
+            != nil and attributes["rds_region"] != ""
           - set(attributes["cx.aws.rds.engine"], attributes["rds_engine"]) where body
             == "db.instance" and attributes["rds_engine"] != nil and attributes["rds_engine"]
             != ""
@@ -835,6 +835,7 @@ data:
         - logs:
           - attribute_columns:
             - database_count
+            - rds_region
             - variant_count
             - schema_hash
             - schema_variants
@@ -927,6 +928,7 @@ data:
               GROUP BY MD5(tables_json)
             )
             SELECT 'db.schema' AS state_kind,
+                   'us-east-1' AS rds_region,
                    CAST((SELECT COUNT(*) FROM per_db) AS CHAR) AS database_count,
                    CAST((SELECT COUNT(*) FROM variants) AS CHAR) AS variant_count,
                    MD5(COALESCE((SELECT GROUP_CONCAT(schema_hash ORDER BY schema_hash) FROM variants), '')) AS schema_hash,
@@ -1110,6 +1112,7 @@ data:
         - logs:
           - attribute_columns:
             - database_count
+            - rds_region
             - variant_count
             - schema_hash
             - schema_variants
@@ -1202,6 +1205,7 @@ data:
               GROUP BY MD5(tables_json)
             )
             SELECT 'db.schema' AS state_kind,
+                   '' AS rds_region,
                    CAST((SELECT COUNT(*) FROM per_db) AS CHAR) AS database_count,
                    CAST((SELECT COUNT(*) FROM variants) AS CHAR) AS variant_count,
                    MD5(COALESCE((SELECT GROUP_CONCAT(schema_hash ORDER BY schema_hash) FROM variants), '')) AS schema_hash,

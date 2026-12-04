@@ -103,9 +103,9 @@ class MySQLMonitoringTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the chart Collector binary")
     def test_mysql_catalog_aws_identity_and_fallbacks(self):
         iam = {"aws_iam": {"region": "eu-west-1"}}
-        fallbacks = {"aws.rds.db_instance_identifier": "configured-instance",
+        fallbacks = {"aws.rds.db_instance_identifier": "configured-instance", "cloud.account.id": "123456789012",
                      "cloud.region": "eu-west-1", "cx.aws.rds.engine": "mysql"}
-        discovered = {"aws.rds.db_instance_identifier": "connected-instance",
+        discovered = {**fallbacks, "aws.rds.db_instance_identifier": "connected-instance",
                       "cloud.region": "eu-north-1", "cx.aws.rds.engine": "aurora-mysql"}
         for host, auth, entity_id, aws_identity in [
             ("inventory.abcdef.eu-north-1.rds.amazonaws.com", iam, "inventory", discovered),
@@ -129,7 +129,7 @@ class MySQLMonitoringTests(unittest.TestCase):
                     instance.update(rds_instance_identifier="connected-instance", rds_region="eu-north-1",
                                     rds_engine="aurora-mysql")
                 records = collect_logs(config, config["service"]["pipelines"][f"logs/{prefix}_catalog"], [
-                    instance, {"kind": "db.schema", "schema_variants": "[]"},
+                    instance, {"kind": "db.schema", "schema_variants": "[]", "rds_region": instance.get("rds_region", "")},
                 ], [
                     {"type": "json_parser", "parse_to": "attributes"},
                     {"type": "move", "from": "attributes.kind", "to": "body"},
@@ -145,7 +145,8 @@ class MySQLMonitoringTests(unittest.TestCase):
                     self.assertEqual(attrs["cloud.platform"]["stringValue"], "aws_rds")
                     self.assertTrue({"rds_engine", "rds_region", "rds_instance_identifier"}.isdisjoint(attrs))
                     actual[body] = {key: attrs[key]["stringValue"] for key in fallbacks}
-                self.assertEqual(actual, {"db.instance": aws_identity, "db.schema": fallbacks})
+                self.assertEqual(actual, {"db.instance": aws_identity,
+                                          "db.schema": {**fallbacks, "cloud.region": aws_identity["cloud.region"]}})
 
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the chart Collector binary")
     def test_mysql_query_and_plan_events_keep_the_same_correlation_key(self):

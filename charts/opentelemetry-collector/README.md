@@ -214,8 +214,10 @@ For `auth.aws_iam` targets, the catalog derives the following values.
 - **Region.** `cloud.region` comes from Aurora replication data when it gives one
   region for the connected instance. A regional AWS endpoint supplies the fallback.
 
-On `db.instance`, the catalog uses the discovered AWS instance ID, engine, and
-region when available. Put fallback values in the target's `resourceAttributes`.
+The catalog uses the same discovered region on `db.instance` and `db.schema`.
+It reports the discovered AWS instance ID and engine on `db.instance`.
+Inventory uses the region, AWS account, and catalog ID to link the records.
+Put fallback values in the target's `resourceAttributes`.
 
 ```yaml
 # Settings on a PostgreSQL target
@@ -324,14 +326,15 @@ through `resourceAttributes`.
 For `auth.aws_iam` targets, the `db.instance` record uses
 `aurora_server_id` for `aws.rds.db_instance_identifier` when available.
 A direct RDS or Aurora endpoint supplies the fallback ID. A regional AWS
-endpoint supplies `cloud.region`.
-It sets `cx.aws.rds.engine` to `aurora-mysql` when it detects Aurora and
-to `mysql` for other recognized RDS endpoints. You can supply fallbacks for
-the instance ID, engine, and region through `resourceAttributes`.
+endpoint supplies `cloud.region` on both `db.instance` and `db.schema`.
+The instance record sets `cx.aws.rds.engine` to `aurora-mysql` when it detects
+Aurora and to `mysql` for other recognized RDS endpoints. You can supply
+fallbacks for the instance ID, engine, and region through `resourceAttributes`.
 For these IAM targets, direct instance endpoints supply the ID that links
 `db.instance` and `db.schema`. Cluster, proxy, and custom endpoints use
-`instanceId` for that link, as do password-authenticated targets. MySQL emits
-one schema snapshot per target covering the databases visible to the SQL login.
+`instanceId` for that link, as do password-authenticated targets. Inventory also
+matches the AWS account and region. MySQL emits one schema snapshot per target
+covering the databases visible to the SQL login.
 
 | Receiver setting | Collection | Default interval | Enabled by |
 | --- | --- | --- | --- |
