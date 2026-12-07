@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.144.0 / 2026-12-07
+
+- [Feat] Bump the OpenTelemetry Collector image to v0.166.0.
+
 ### v0.143.14 / 2026-12-03
 
 - [Change] Enable query samples, top queries with estimated plans, and catalog snapshots by default for PostgreSQL and MySQL. PostgreSQL also enables activity snapshots and shows idle sessions for one collection interval after they become idle. Server logs are opt-in.
