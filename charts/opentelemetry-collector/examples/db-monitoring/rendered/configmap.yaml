@@ -349,18 +349,6 @@ data:
         log_statements:
         - context: log
           statements:
-          - merge_maps(attributes, ExtractPatterns(attributes["db.query.text"], "traceparent='00-(?P<trace_id>[0-9a-f]{32})-(?P<span_id>[0-9a-f]{16})-"),
-            "upsert") where attributes["db.query.text"] != nil and IsMatch(attributes["db.query.text"],
-            "traceparent='00-")
-          - set(attributes["trace.id"], attributes["trace_id"]) where attributes["trace_id"]
-            != nil
-          - set(attributes["span.id"], attributes["span_id"]) where attributes["span_id"]
-            != nil
-          - set(trace_id.string, attributes["trace.id"]) where attributes["trace.id"]
-            != nil
-          - set(span_id.string, attributes["span.id"]) where attributes["span.id"] !=
-            nil
-          - delete_matching_keys(attributes, "^(trace_id|span_id)$")
           - replace_pattern(attributes["db.query.text"], "\\s*/\\*[\\s\\S]*?\\*/", "")
             where attributes["db.query.text"] != nil
           - set(attributes["db.query.text"], Concat([Substring(attributes["db.query.text"],

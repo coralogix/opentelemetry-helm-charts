@@ -203,7 +203,10 @@ Until then, the database sends no plans and logs no errors.
 Install [`config/db-monitoring/postgresql-explain.sql`](config/db-monitoring/postgresql-explain.sql)
 in each selected database. Set `owner` to the role that owns the tables and `monitor`
 to the target's `username`. The script grants `pg_read_all_stats` to `owner`, so the
-functions can see statements that other roles run.
+functions can see statements that other roles run. The functions resolve unqualified
+table names in `public`. If the application uses other schemas, set `schemas` to its
+search path, for example `-v schemas='shop, public'`. List only schemas that untrusted
+roles cannot create objects in.
 
 ```bash
 psql -v owner=app -v monitor=otel -d orders -f postgresql-explain.sql

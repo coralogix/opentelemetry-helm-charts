@@ -4,7 +4,13 @@
 -- owner:   the role that owns the application tables. The functions plan as this role.
 --          It gets pg_read_all_stats to see statements that other roles run.
 -- monitor: the collector's login (the target's `username`).
+-- schemas: optional, default public. The schemas the application finds unqualified tables in, in search_path
+--          order, for example -v schemas='shop, public'. List only schemas that untrusted roles cannot create in.
 -- The functions never execute a statement: EXPLAIN without ANALYZE, in a read-only transaction.
+\if :{?schemas}
+\else
+\set schemas public
+\endif
 CREATE SCHEMA IF NOT EXISTS otel AUTHORIZATION :"owner";
 REVOKE ALL ON SCHEMA otel FROM PUBLIC;
 GRANT USAGE ON SCHEMA otel TO :"monitor";
@@ -14,7 +20,7 @@ GRANT pg_read_all_stats TO :"owner";
 CREATE OR REPLACE FUNCTION otel.explain_top(n int DEFAULT 10)
 RETURNS TABLE(queryid bigint, query text, plan text)
 LANGUAGE plpgsql STRICT SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, :schemas
 AS $fn$
 DECLARE
   r record;
@@ -54,7 +60,7 @@ GRANT EXECUTE ON FUNCTION otel.explain_top(int) TO :"monitor";
 -- Statements running now in this database, planned generically from their pg_stat_statements text as the table owner.
 CREATE OR REPLACE FUNCTION otel.explain_running(n int DEFAULT 10)
 RETURNS TABLE(queryid bigint, query text, plan text)
-LANGUAGE plpgsql STRICT SECURITY DEFINER SET search_path = pg_catalog, public AS $fn$
+LANGUAGE plpgsql STRICT SECURITY DEFINER SET search_path = pg_catalog, :schemas AS $fn$
 DECLARE r record; p json;
 BEGIN
   SET TRANSACTION READ ONLY;

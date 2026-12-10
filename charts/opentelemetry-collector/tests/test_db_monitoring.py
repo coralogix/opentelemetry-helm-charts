@@ -384,8 +384,9 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertEqual(statements["body"]["stringValue"], "estimated plan")
         self.assertEqual(attributes["db.query.text"], "SELECT * FROM orders WHERE email = ? AND id = ?")
         self.assertEqual(attributes["postgresql.query_plan"], plan)
-        self.assertEqual((attributes["trace.id"], attributes["span.id"]), (TRACE_ID, SPAN_ID))
-        self.assertEqual((statements["traceId"], statements["spanId"]), (TRACE_ID, SPAN_ID))
+        # The traceparent belongs to the statement's first execution, so the plan stays unlinked.
+        self.assertNotIn("trace.id", attributes)
+        self.assertFalse(statements.get("traceId"))
         self.assertNotIn("dbm.plan_body", attributes)
         running, attributes = by_source["activity"]
         self.assertEqual(running["body"]["stringValue"], "estimated plan of a running query")

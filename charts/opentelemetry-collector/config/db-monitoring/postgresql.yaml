@@ -428,13 +428,7 @@ processors:
     log_statements:
     - context: log
       statements:
-      # Link a plan to the trace in its statement's traceparent comment.
-      - merge_maps(attributes, ExtractPatterns(attributes["db.query.text"], "traceparent='00-(?P<trace_id>[0-9a-f]{32})-(?P<span_id>[0-9a-f]{16})-"), "upsert") where attributes["db.query.text"] != nil and IsMatch(attributes["db.query.text"], "traceparent='00-")
-      - set(attributes["trace.id"], attributes["trace_id"]) where attributes["trace_id"] != nil
-      - set(attributes["span.id"], attributes["span_id"]) where attributes["span_id"] != nil
-      - set(trace_id.string, attributes["trace.id"]) where attributes["trace.id"] != nil
-      - set(span_id.string, attributes["span.id"]) where attributes["span.id"] != nil
-      - delete_matching_keys(attributes, "^(trace_id|span_id)$")
+      # No trace link: pg_stat_statements keeps the first execution's text, so its traceparent names an old trace.
       - replace_pattern(attributes["db.query.text"], "\\s*/\\*[\\s\\S]*?\\*/", "") where attributes["db.query.text"] != nil
       - set(attributes["db.query.text"], Concat([Substring(attributes["db.query.text"], 0, 4000), "... (cut at 4 KB)"], "")) where attributes["db.query.text"] != nil and Len(attributes["db.query.text"]) > 4000
       - set(attributes["postgresql.query_plan"], Concat([Substring(attributes["postgresql.query_plan"], 0, 24000), "... (plan cut at 24 KB)"], "")) where attributes["postgresql.query_plan"] != nil and Len(attributes["postgresql.query_plan"]) > 24000
