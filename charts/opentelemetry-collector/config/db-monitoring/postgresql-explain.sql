@@ -55,7 +55,7 @@ BEGIN
       AND s.toplevel
       -- Not statements the collector's login could have run, even after SET ROLE: their functions would run as owner.
       AND NOT pg_has_role(session_user, s.userid, 'MEMBER')
-      AND s.query ~* '^\s*(/\*.*?\*/\s*|--[^\n]*\n\s*)*(select|insert|update|delete|with)\s'  -- after leading comments
+      AND s.query ~* '^\s*(/\*.*?\*/\s*|--[^\n]*\n\s*)*(select|table|insert|update|delete|merge|with|values)[\s(]'  -- the receiver's EXPLAIN list, after leading comments
       AND s.query !~* '(explain_top|pg_stat_|pg_catalog\.|information_schema)'
       AND position(';' IN rtrim(s.query, '; ')) = 0
     ORDER BY s.total_exec_time DESC
@@ -101,7 +101,7 @@ BEGIN
       AND a.backend_type = 'client backend'
       -- Not statements the collector's login could have run, even after SET ROLE: their functions would run as owner.
       AND NOT pg_has_role(session_user, a.usesysid, 'MEMBER') AND NOT pg_has_role(session_user, s.userid, 'MEMBER')
-      AND s.query ~* '^\s*(/\*.*?\*/\s*|--[^\n]*\n\s*)*(select|insert|update|delete|with|table)\s'  -- after leading comments
+      AND s.query ~* '^\s*(/\*.*?\*/\s*|--[^\n]*\n\s*)*(select|table|insert|update|delete|merge|with|values)[\s(]'  -- the receiver's EXPLAIN list, after leading comments
       AND s.query !~* '(explain_|pg_stat_|pg_catalog\.|information_schema)'
       AND position(';' IN rtrim(s.query, '; ')) = 0
     ORDER BY s.queryid
