@@ -34,7 +34,8 @@ BEGIN
     FROM pg_stat_statements s
     WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
       AND s.toplevel
-      AND s.userid <> (SELECT oid FROM pg_roles WHERE rolname = session_user)  -- not the collector's own statements
+      -- Not statements the collector's login could have run, even after SET ROLE: their functions would run as owner.
+      AND NOT pg_has_role(session_user, s.userid, 'MEMBER')
       AND s.query ~* '^\s*(/\*.*?\*/\s*|--[^\n]*\n\s*)*(select|insert|update|delete|with)\s'  -- after leading comments
       AND s.query !~* '(explain_top|pg_stat_|pg_catalog\.|information_schema)'
       AND position(';' IN rtrim(s.query, '; ')) = 0
@@ -73,7 +74,9 @@ BEGIN
       ON s.queryid = a.query_id AND s.toplevel
      AND s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
     WHERE a.datname = current_database() AND a.state = 'active'
-      AND a.backend_type = 'client backend' AND a.usename <> session_user  -- not the collector's own statements
+      AND a.backend_type = 'client backend'
+      -- Not statements the collector's login could have run, even after SET ROLE: their functions would run as owner.
+      AND NOT pg_has_role(session_user, a.usesysid, 'MEMBER') AND NOT pg_has_role(session_user, s.userid, 'MEMBER')
       AND s.query ~* '^\s*(/\*.*?\*/\s*|--[^\n]*\n\s*)*(select|insert|update|delete|with|table)\s'  -- after leading comments
       AND s.query !~* '(explain_|pg_stat_|pg_catalog\.|information_schema)'
       AND position(';' IN rtrim(s.query, '; ')) = 0

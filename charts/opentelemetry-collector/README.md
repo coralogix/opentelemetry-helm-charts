@@ -266,8 +266,8 @@ plan logs for the target login, `otel`, `rdsadmin`, and `otel_catalog`.
 Set `excludeUsers` on the target to replace the list. Use `excludeUsers: []`
 to disable user filtering. The filter runs after collection, so those users
 can still count toward the receiver's query limits. Estimated plans carry no user,
-so `excludeUsers` does not apply to them. The plan functions skip the target
-login's own statements.
+so `excludeUsers` does not apply to them. The plan functions skip statements of the
+target login and of every role it can switch to with `SET ROLE`.
 Set `excludeDatabases` to exclude logical databases from native metrics, top
 queries, native samples, and per-database table and schema receivers. The default
 excludes `rdsadmin` for targets with an RDS endpoint, IAM database auth, RDS log
