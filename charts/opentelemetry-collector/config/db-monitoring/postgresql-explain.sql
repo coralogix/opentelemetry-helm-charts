@@ -20,7 +20,7 @@ GRANT pg_read_all_stats TO :"owner";
 CREATE OR REPLACE FUNCTION otel.explain_top(n int DEFAULT 10)
 RETURNS TABLE(queryid bigint, query text, plan text)
 LANGUAGE plpgsql STRICT SECURITY DEFINER
-SET search_path = pg_catalog, :schemas
+SET search_path = pg_catalog, :schemas, pg_temp  -- pg_temp last, so the caller cannot shadow a table
 AS $fn$
 DECLARE
   r record;
@@ -35,7 +35,7 @@ BEGIN
     WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
       AND s.toplevel
       AND s.userid <> (SELECT oid FROM pg_roles WHERE rolname = session_user)  -- not the collector's own statements
-      AND s.query ~* '^\s*(select|insert|update|delete|with)\s'
+      AND s.query ~* '^\s*(/\*.*?\*/\s*|--[^\n]*\n\s*)*(select|insert|update|delete|with)\s'  -- after leading comments
       AND s.query !~* '(explain_top|pg_stat_|pg_catalog\.|information_schema)'
       AND position(';' IN rtrim(s.query, '; ')) = 0
     ORDER BY s.total_exec_time DESC
@@ -60,7 +60,7 @@ GRANT EXECUTE ON FUNCTION otel.explain_top(int) TO :"monitor";
 -- Statements running now in this database, planned generically from their pg_stat_statements text as the table owner.
 CREATE OR REPLACE FUNCTION otel.explain_running(n int DEFAULT 10)
 RETURNS TABLE(queryid bigint, query text, plan text)
-LANGUAGE plpgsql STRICT SECURITY DEFINER SET search_path = pg_catalog, :schemas AS $fn$
+LANGUAGE plpgsql STRICT SECURITY DEFINER SET search_path = pg_catalog, :schemas, pg_temp AS $fn$
 DECLARE r record; p json;
 BEGIN
   SET TRANSACTION READ ONLY;
@@ -74,7 +74,7 @@ BEGIN
      AND s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
     WHERE a.datname = current_database() AND a.state = 'active'
       AND a.backend_type = 'client backend' AND a.usename <> session_user  -- not the collector's own statements
-      AND s.query ~* '^\s*(select|insert|update|delete|with|table)\s'
+      AND s.query ~* '^\s*(/\*.*?\*/\s*|--[^\n]*\n\s*)*(select|insert|update|delete|with|table)\s'  -- after leading comments
       AND s.query !~* '(explain_|pg_stat_|pg_catalog\.|information_schema)'
       AND position(';' IN rtrim(s.query, '; ')) = 0
     ORDER BY s.queryid
