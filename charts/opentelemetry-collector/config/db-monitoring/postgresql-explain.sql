@@ -62,7 +62,12 @@ BEGIN
     LIMIT n
   LOOP
     BEGIN
-      EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || otel.repair_query(r.q) INTO p;
+      BEGIN
+        EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || r.q INTO p;
+      EXCEPTION WHEN syntax_error THEN
+        -- Repair only text that does not parse, so a valid statement, quoted identifiers included, never changes.
+        EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || otel.repair_query(r.q) INTO p;
+      END;
       queryid := r.qid;
       query := r.q;
       plan := p::text;
@@ -103,7 +108,12 @@ BEGIN
     LIMIT n
   LOOP
     BEGIN
-      EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || otel.repair_query(r.q) INTO p;
+      BEGIN
+        EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || r.q INTO p;
+      EXCEPTION WHEN syntax_error THEN
+        -- Repair only text that does not parse, so a valid statement, quoted identifiers included, never changes.
+        EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || otel.repair_query(r.q) INTO p;
+      END;
       queryid := r.qid; query := r.q; plan := p::text;
       RETURN NEXT;
     EXCEPTION WHEN OTHERS THEN CONTINUE;
