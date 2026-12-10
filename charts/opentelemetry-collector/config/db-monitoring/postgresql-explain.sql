@@ -1,0 +1,82 @@
+-- Estimated plans for presets.dbMonitoring.postgresql[].queryPlans (PostgreSQL 16 or later).
+-- Run in each database listed in the target's `databases`, as a role that can create objects owned by :owner:
+--   psql -v owner=app -v monitor=otel -d orders -f postgresql-explain.sql
+-- owner:   the role that owns the application tables. The functions plan as this role.
+-- monitor: the collector's login (the target's `username`).
+-- The functions never execute a statement: EXPLAIN without ANALYZE, in a read-only transaction.
+CREATE SCHEMA IF NOT EXISTS otel AUTHORIZATION :"owner";
+REVOKE ALL ON SCHEMA otel FROM PUBLIC;
+GRANT USAGE ON SCHEMA otel TO :"monitor";
+
+-- The top statements of this database, planned generically as the table owner.
+CREATE OR REPLACE FUNCTION otel.explain_top(n int DEFAULT 10)
+RETURNS TABLE(queryid bigint, query text, plan text)
+LANGUAGE plpgsql STRICT SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $fn$
+DECLARE
+  r record;
+  p json;
+BEGIN
+  SET TRANSACTION READ ONLY;
+  PERFORM set_config('statement_timeout', '5s', true);
+  FOR r IN
+    SELECT s.queryid AS qid, s.query AS q
+    FROM pg_stat_statements s
+    WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+      AND s.toplevel
+      AND s.query ~* '^\s*(select|insert|update|delete|with)\s'
+      AND s.query !~* '(explain_top|pg_stat_|pg_catalog\.|information_schema)'
+      AND position(';' IN rtrim(s.query, '; ')) = 0
+    ORDER BY s.total_exec_time DESC
+    LIMIT n
+  LOOP
+    BEGIN
+      EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || r.q INTO p;
+      queryid := r.qid;
+      query := r.q;
+      plan := p::text;
+      RETURN NEXT;
+    EXCEPTION WHEN OTHERS THEN
+      CONTINUE;
+    END;
+  END LOOP;
+END
+$fn$;
+ALTER FUNCTION otel.explain_top(int) OWNER TO :"owner";
+REVOKE ALL ON FUNCTION otel.explain_top(int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION otel.explain_top(int) TO :"monitor";
+
+-- Statements running now in this database, planned generically from their pg_stat_statements text as the table owner.
+CREATE OR REPLACE FUNCTION otel.explain_running(n int DEFAULT 10)
+RETURNS TABLE(queryid bigint, query text, plan text)
+LANGUAGE plpgsql STRICT SECURITY DEFINER SET search_path = pg_catalog, public AS $fn$
+DECLARE r record; p json;
+BEGIN
+  SET TRANSACTION READ ONLY;
+  PERFORM set_config('statement_timeout', '2s', true);
+  FOR r IN
+    SELECT DISTINCT ON (s.queryid) s.queryid AS qid, s.query AS q
+    FROM pg_stat_activity a
+    JOIN pg_stat_statements s
+      ON s.queryid = a.query_id AND s.toplevel
+     AND s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+    WHERE a.datname = current_database() AND a.state = 'active'
+      AND a.backend_type = 'client backend' AND a.pid <> pg_backend_pid()
+      AND s.query ~* '^\s*(select|insert|update|delete|with|table)\s'
+      AND s.query !~* '(explain_|pg_stat_|pg_catalog\.|information_schema)'
+      AND position(';' IN rtrim(s.query, '; ')) = 0
+    ORDER BY s.queryid
+    LIMIT n
+  LOOP
+    BEGIN
+      EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || r.q INTO p;
+      queryid := r.qid; query := r.q; plan := p::text;
+      RETURN NEXT;
+    EXCEPTION WHEN OTHERS THEN CONTINUE;
+    END;
+  END LOOP;
+END $fn$;
+ALTER FUNCTION otel.explain_running(int) OWNER TO :"owner";
+REVOKE ALL ON FUNCTION otel.explain_running(int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION otel.explain_running(int) TO :"monitor";

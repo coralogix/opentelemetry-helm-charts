@@ -37,6 +37,7 @@ presets:
           k8s.cluster.name: production
           k8s.namespace.name: databases
           k8s.statefulset.name: orders-db
+        # Install config/db-monitoring/postgresql-explain.sql in orders and billing to get estimated plans.
         receivers:
           schema:
             collectionInterval: 30m

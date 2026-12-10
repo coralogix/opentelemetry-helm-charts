@@ -166,7 +166,9 @@ Configure schedules under `receivers` on each PostgreSQL target.
 | `receivers.tables` | Table metrics in each selected database | `5m` | `metrics.enabled` |
 | `receivers.querySamples` | Native query samples (up to 20 per run) | `60s` | `querySamples.enabled` |
 | `receivers.activitySnapshots` | Session snapshots from `pg_stat_activity` | `10s` | `activitySnapshots.enabled` |
-| `receivers.topQueries` | Up to 200 top queries and 10 new EXPLAIN attempts per run | `60s` | `topQueries.enabled` |
+| `receivers.topQueries` | Up to 200 top queries per run | `60s` | `topQueries.enabled` |
+| `receivers.queryPlans` | Estimated plans of the 10 top statements in each selected database | `5m` | `queryPlans.enabled` |
+| `receivers.runningQueryPlans` | Estimated plans of up to 10 running statements in each selected database | `15s` | `queryPlans.enabled` |
 | `receivers.details` | Instance settings snapshot | `5m` | `catalog.enabled` |
 | `receivers.schema` | Schema snapshot in each selected database | `5m` | `catalog.enabled` |
 
@@ -188,9 +190,23 @@ for the idle total, or all series for the open total on an instance.
 For PostgreSQL, `database` is the connected database and `state` keeps
 PostgreSQL values such as `idle in transaction`. The `pg_monitor` role lets
 the receiver read session states for all users.
-Top queries can carry estimated plans inline in `postgresql.query_plan`.
-Set `topQueries.planCacheTTL` to change how long the receiver keeps a query
-plan in its cache. The default is `1h`.
+Estimated plans are on by default (`queryPlans.enabled`). The collector does not run
+EXPLAIN itself. It calls the `otel.explain_top` and `otel.explain_running` functions
+in each selected database and sends each plan as a `db.server.query_plan` event with
+`db.plan.source` set to `statements` or `activity`. The functions plan as the table
+owner, so the monitoring role needs no access to application tables. They never
+execute a statement: they run `EXPLAIN (GENERIC_PLAN)` without `ANALYZE` in a
+read-only transaction. They need PostgreSQL 16 or later and `pg_stat_statements`
+in each selected database. The first plans arrive after `2m`.
+The collector calls a function only when it exists and the target's `username` can run it.
+Until then, the database sends no plans and logs no errors.
+Install [`config/db-monitoring/postgresql-explain.sql`](config/db-monitoring/postgresql-explain.sql)
+in each selected database. Set `owner` to the role that owns the tables and `monitor`
+to the target's `username`.
+
+```bash
+psql -v owner=app -v monitor=otel -d orders -f postgresql-explain.sql
+```
 
 Each target requires a `username` and one method under `auth`. All receivers for
 the target use that login. Set the password under `auth.password`.
@@ -241,12 +257,11 @@ The WAL size metric also needs `EXECUTE` on `pg_catalog.pg_ls_waldir()`.
 The database administrator must grant these permissions. The chart does not change the database.
 Top query collection needs `pg_stat_statements` loaded on the server and created in
 `connectDatabase`. See the [PostgreSQL receiver prerequisites](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/receiver/postgresqlreceiver/README.md).
-Query plans also need permission to access the referenced tables.
 By default, the preset filters out query events, activity snapshots, and RDS
 plan logs for the target login, `otel`, `rdsadmin`, and `otel_catalog`.
 Set `excludeUsers` on the target to replace the list. Use `excludeUsers: []`
 to disable user filtering. The filter runs after collection, so those users
-can still count toward the receiver's query and EXPLAIN limits.
+can still count toward the receiver's query limits.
 Set `excludeDatabases` to exclude logical databases from native metrics, top
 queries, native samples, and per-database table and schema receivers. The default
 excludes `rdsadmin` for targets with an RDS endpoint, IAM database auth, RDS log

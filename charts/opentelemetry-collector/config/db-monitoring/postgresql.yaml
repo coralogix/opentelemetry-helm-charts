@@ -93,8 +93,47 @@ receivers:
     top_query_collection:
       max_rows_per_query: 200
       top_n_query: 200
-      max_explain_each_interval: 10
+      # Estimated plans come from the queryPlans receivers below, not from the receiver's own EXPLAIN.
+      max_explain_each_interval: 0
       collection_interval: 60s
+  # Estimated plans of the top statements, from otel.explain_top in each selected database.
+  # The DBA installs the function; it plans as the table owner and never executes the statement.
+  plans:
+    driver: postgres
+    initial_delay: 2m
+    queries:
+    # The call runs only when this login can run the function: a missing function gives no rows, not an error.
+    # Text travels as base64 because query_to_xml cannot carry control characters.
+    - sql: |
+        SELECT 'db.server.query_plan' AS "event.name", 'statements' AS "db.plan.source", current_database() AS "db.namespace",
+               p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan' AS body
+        FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
+                       THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_top(10)' END AS sql
+              FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
+              WHERE n.nspname = 'otel' AND f.proname = 'explain_top' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
+             XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
+                      COLUMNS queryid text PATH 'queryid', query text PATH 'query', plan text PATH 'plan') AS p
+      logs:
+      - body_column: body
+        attribute_columns: [event.name, db.plan.source, db.namespace, postgresql.queryid, db.query.text, postgresql.query_plan]
+  # Estimated plans of the statements running now, from otel.explain_running in each selected database.
+  runningPlans:
+    driver: postgres
+    queries:
+    # The call runs only when this login can run the function: a missing function gives no rows, not an error.
+    # Text travels as base64 because query_to_xml cannot carry control characters.
+    - sql: |
+        SELECT 'db.server.query_plan' AS "event.name", 'activity' AS "db.plan.source", current_database() AS "db.namespace",
+               p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan of a running query' AS body
+        FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
+                       THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_running(10)' END AS sql
+              FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
+              WHERE n.nspname = 'otel' AND f.proname = 'explain_running' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
+             XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
+                      COLUMNS queryid text PATH 'queryid', query text PATH 'query', plan text PATH 'plan') AS p
+      logs:
+      - body_column: body
+        attribute_columns: [event.name, db.plan.source, db.namespace, postgresql.queryid, db.query.text, postgresql.query_plan]
   activity:
     collection_interval: 10s
     queries:
@@ -352,7 +391,7 @@ processors:
       - set(attributes["db.query.text"], Concat([attributes["db.query.text"], "\n"], "")) where attributes["db.query.text"] != nil
       - set(attributes["dbm.raw_query"], attributes["db.query.text"]) where attributes["db.query.text"] != nil
       - set(attributes["dbm.activity_body"], body)
-  redactActivity:
+  redactQueryText:
     allow_all_keys: true
     summary: silent
     db_sanitizer:
@@ -384,6 +423,29 @@ processors:
       - replace_pattern(attributes["db.query.text"], "７", "7")
       - replace_pattern(attributes["db.query.text"], "８", "8")
       - replace_pattern(attributes["db.query.text"], "９", "9")
+  plans:
+    error_mode: ignore
+    log_statements:
+    - context: log
+      statements:
+      # Link a plan to the trace in its statement's traceparent comment.
+      - merge_maps(attributes, ExtractPatterns(attributes["db.query.text"], "traceparent='00-(?P<trace_id>[0-9a-f]{32})-(?P<span_id>[0-9a-f]{16})-"), "upsert") where attributes["db.query.text"] != nil and IsMatch(attributes["db.query.text"], "traceparent='00-")
+      - set(attributes["trace.id"], attributes["trace_id"]) where attributes["trace_id"] != nil
+      - set(attributes["span.id"], attributes["span_id"]) where attributes["span_id"] != nil
+      - set(trace_id.string, attributes["trace.id"]) where attributes["trace.id"] != nil
+      - set(span_id.string, attributes["span.id"]) where attributes["span.id"] != nil
+      - delete_matching_keys(attributes, "^(trace_id|span_id)$")
+      - replace_pattern(attributes["db.query.text"], "\\s*/\\*[\\s\\S]*?\\*/", "") where attributes["db.query.text"] != nil
+      - set(attributes["db.query.text"], Concat([Substring(attributes["db.query.text"], 0, 4000), "... (cut at 4 KB)"], "")) where attributes["db.query.text"] != nil and Len(attributes["db.query.text"]) > 4000
+      - set(attributes["postgresql.query_plan"], Concat([Substring(attributes["postgresql.query_plan"], 0, 24000), "... (plan cut at 24 KB)"], "")) where attributes["postgresql.query_plan"] != nil and Len(attributes["postgresql.query_plan"]) > 24000
+      # The SQL sanitizer also rewrites string bodies.
+      - set(attributes["dbm.plan_body"], body)
+  restorePlans:
+    log_statements:
+    - context: log
+      statements:
+      - set(body, attributes["dbm.plan_body"])
+      - delete_key(attributes, "dbm.plan_body")
   rdsPlans:
     error_mode: ignore
     log_statements:

@@ -653,6 +653,8 @@
                       "querySamples": { "$ref": "#/$defs/dbMonitoringReceiver" },
                       "activitySnapshots": { "$ref": "#/$defs/dbMonitoringReceiver" },
                       "topQueries": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "queryPlans": { "$ref": "#/$defs/dbMonitoringReceiver" },
+                      "runningQueryPlans": { "$ref": "#/$defs/dbMonitoringReceiver" },
                       "details": { "$ref": "#/$defs/dbMonitoringReceiver" },
                       "schema": { "$ref": "#/$defs/dbMonitoringReceiver" }
                     }
@@ -699,10 +701,15 @@
                     "properties": {
                       "enabled": {
                         "type": "boolean"
-                      },
-                      "planCacheTTL": {
-                        "$ref": "#/$defs/dbMonitoringDuration"
                       }
+                    }
+                  },
+                  "queryPlans": {
+                    "description": "Collect estimated plans through the otel.explain_top and otel.explain_running functions. Plans appear once config/db-monitoring/postgresql-explain.sql is installed in each selected database.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": { "type": "boolean" }
                     }
                   },
                   "catalog": {

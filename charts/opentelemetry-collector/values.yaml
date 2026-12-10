@@ -216,6 +216,8 @@ presets:
     #     querySamples: {collectionInterval: 60s}
     #     activitySnapshots: {collectionInterval: 10s}
     #     topQueries: {collectionInterval: 60s}
+    #     queryPlans: {collectionInterval: 5m, initialDelay: 2m}
+    #     runningQueryPlans: {collectionInterval: 15s}
     #     details: {collectionInterval: 5m, initialDelay: 30s}
     #     schema: {collectionInterval: 5m, initialDelay: 3m} # RDS and Aurora start after 30s.
     #   tls:
@@ -230,7 +232,8 @@ presets:
     #   metrics: {enabled: true}         # Includes health and per-database table metrics.
     #   querySamples: {enabled: true}
     #   activitySnapshots: {enabled: true}
-    #   topQueries: {enabled: true, planCacheTTL: 1h}
+    #   topQueries: {enabled: true}
+    #   queryPlans: {enabled: true}      # Plans appear once config/db-monitoring/postgresql-explain.sql is installed.
     #   catalog: {enabled: true}          # Instance settings and per-database schemas.
   # Adds ECS container logs attributes enrichment processor that extracts container_id from log.file.path
   # NOTE: The preset name is incorrect; it should be ecsContainerAttributes.

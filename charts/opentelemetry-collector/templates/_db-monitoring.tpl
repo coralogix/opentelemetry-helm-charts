@@ -14,6 +14,7 @@
     "querySamples" (dict "enabled" true)
     "activitySnapshots" (dict "enabled" true)
     "topQueries" (dict "enabled" true)
+    "queryPlans" (dict "enabled" true)
     "catalog" (dict "enabled" true)
     "rdsLogs" (dict "enabled" false)
 }}
@@ -23,7 +24,7 @@
 {{- end }}
 {{- $_ := set $names $target.name true }}
 {{- $target = mustMergeOverwrite (deepCopy $defaults) (deepCopy $target) }}
-{{- $queryLogs := or $target.querySamples.enabled $target.activitySnapshots.enabled $target.topQueries.enabled $target.rdsLogs.enabled }}
+{{- $queryLogs := or $target.querySamples.enabled $target.activitySnapshots.enabled $target.topQueries.enabled $target.queryPlans.enabled $target.rdsLogs.enabled }}
 {{- if not (or $target.metrics.enabled $queryLogs $target.catalog.enabled) }}
 {{- continue }}
 {{- end }}
@@ -46,6 +47,10 @@
 {{- end }}
 {{- if $target.topQueries.enabled }}
 {{- $_ := set $intervals "topQueries" $postgresql.receivers.queries.top_query_collection.collection_interval }}
+{{- end }}
+{{- if $target.queryPlans.enabled }}
+{{- $_ := set $intervals "queryPlans" "5m" }}
+{{- $_ := set $intervals "runningQueryPlans" "15s" }}
 {{- end }}
 {{- if $target.catalog.enabled }}
 {{- $_ := set $intervals "details" "5m" }}
@@ -158,9 +163,6 @@
 {{- $queries := mustMergeOverwrite (deepCopy $postgresql.receivers.queries) $native ($options.topQueries | default $options.querySamples) (dict "events" $events) }}
 {{- if $target.topQueries.enabled }}
 {{- $_ := set $queries.top_query_collection "collection_interval" $options.topQueries.collection_interval }}
-{{- with $target.topQueries.planCacheTTL }}
-{{- $_ := set $queries.top_query_collection "query_plan_cache_ttl" . }}
-{{- end }}
 {{- end }}
 {{- $_ := set $generated.receivers $receiver $queries }}
 {{- if $separateSamples }}
@@ -184,10 +186,28 @@
 {{- $redact := "redaction/db_monitoring_activity" }}
 {{- $clean := "transform/db_monitoring_activity_clean" }}
 {{- $_ := set $generated.processors $prepare $postgresql.processors.activity }}
-{{- $_ := set $generated.processors $redact $postgresql.processors.redactActivity }}
+{{- $_ := set $generated.processors $redact $postgresql.processors.redactQueryText }}
 {{- $_ := set $generated.processors $clean $postgresql.processors.cleanActivity }}
 {{- $processors := concat (list "memory_limiter") $queryProcessors (list $prepare $redact $clean $semconv) }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_activity" $id) (dict "receivers" (list $receiver) "processors" $processors "exporters" $exporters) }}
+{{- end }}
+{{- if $target.queryPlans.enabled }}
+{{- $receivers := list }}
+{{- range $database := $databases }}
+{{- $plans := printf "sql_query/%s_plans_%s" $id $database }}
+{{- $_ := set $generated.receivers $plans (mustMergeOverwrite (deepCopy $postgresql.receivers.plans) $sql $options.queryPlans (dict "database" $database)) }}
+{{- $running := printf "sql_query/%s_running_plans_%s" $id $database }}
+{{- $_ := set $generated.receivers $running (mustMergeOverwrite (deepCopy $postgresql.receivers.runningPlans) $sql $options.runningQueryPlans (dict "database" $database)) }}
+{{- $receivers = concat $receivers (list $plans $running) }}
+{{- end }}
+{{- $prepare := "transform/db_monitoring_plans" }}
+{{- $redact := "redaction/db_monitoring_plans" }}
+{{- $restore := "transform/db_monitoring_plans_restore" }}
+{{- $_ := set $generated.processors $prepare $postgresql.processors.plans }}
+{{- $_ := set $generated.processors $redact $postgresql.processors.redactQueryText }}
+{{- $_ := set $generated.processors $restore $postgresql.processors.restorePlans }}
+{{- $processors := concat (list "memory_limiter") $queryProcessors (list $semconv $prepare $redact $restore) }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_plans" $id) (dict "receivers" $receivers "processors" $processors "exporters" $exporters) }}
 {{- end }}
 {{- if $target.rdsLogs.enabled }}
 {{- $receiver := printf "aws_cloudwatch/%s_rds_logs" $id }}
