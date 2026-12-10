@@ -197,7 +197,8 @@ in each selected database and sends each plan as a `db.server.query_plan` event 
 owner, so the monitoring role needs no access to application tables. They never
 execute a statement: they run `EXPLAIN (GENERIC_PLAN)` without `ANALYZE` in a
 read-only transaction. They need PostgreSQL 16 or later and `pg_stat_statements`
-in each selected database. The first plans arrive after `2m`.
+in each selected database. The first plans arrive after `2m`. Quoted values in a plan,
+for example from a view's conditions, are masked as `'?'`.
 The collector calls a function only when it exists and the target's `username` can run it.
 Until then, the database sends no plans and logs no errors.
 Install [`config/db-monitoring/postgresql-explain.sql`](config/db-monitoring/postgresql-explain.sql)

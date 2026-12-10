@@ -16,6 +16,25 @@ REVOKE ALL ON SCHEMA otel FROM PUBLIC;
 GRANT USAGE ON SCHEMA otel TO :"monitor";
 GRANT pg_read_all_stats TO :"owner";
 
+-- pg_stat_statements writes $N where the grammar takes no parameter. Rewrite those spots so EXPLAIN can parse them,
+-- like the PostgreSQL receiver's repairNormalizedQuery:
+--   EXTRACT($1 FROM x) -> pg_catalog.extract($1, x)
+--   interval $1 hour   -> CAST($1 AS interval hour), for the listed type names only
+CREATE OR REPLACE FUNCTION otel.repair_query(q text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog AS $fn$
+SELECT regexp_replace(
+  regexp_replace(q, '\mEXTRACT\s*\(\s*(\$\d+)\s+FROM\s+', 'pg_catalog.extract(\1, ', 'gi'),
+  '\m(timestamptz|timestamp\s+with\s+time\s+zone|timestamp\s+without\s+time\s+zone|timestamp|'
+    'timetz|time\s+with\s+time\s+zone|time\s+without\s+time\s+zone|time|interval|date|'
+    'double\s+precision|numeric|decimal|real|smallint|integer|bigint|boolean|'
+    'uuid|jsonb|json|xml|bytea|inet|cidr|macaddr|money|bit\s+varying|bit|'
+    'character\s+varying|character|varchar|text)\s+(\$\d+)\M'
+    '((?:\s+(?:year|month|day|hour|minute|second)\M(?:\s+to\s+(?:month|day|hour|minute|second)\M)?)?)',
+  'CAST(\2 AS \1\3)', 'gi')
+$fn$;
+ALTER FUNCTION otel.repair_query(text) OWNER TO :"owner";
+REVOKE ALL ON FUNCTION otel.repair_query(text) FROM PUBLIC;
+
 -- The top statements of this database, planned generically as the table owner.
 CREATE OR REPLACE FUNCTION otel.explain_top(n int DEFAULT 10)
 RETURNS TABLE(queryid bigint, query text, plan text)
@@ -43,7 +62,7 @@ BEGIN
     LIMIT n
   LOOP
     BEGIN
-      EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || r.q INTO p;
+      EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || otel.repair_query(r.q) INTO p;
       queryid := r.qid;
       query := r.q;
       plan := p::text;
@@ -84,7 +103,7 @@ BEGIN
     LIMIT n
   LOOP
     BEGIN
-      EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || r.q INTO p;
+      EXECUTE 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) ' || otel.repair_query(r.q) INTO p;
       queryid := r.qid; query := r.q; plan := p::text;
       RETURN NEXT;
     EXCEPTION WHEN OTHERS THEN CONTINUE;

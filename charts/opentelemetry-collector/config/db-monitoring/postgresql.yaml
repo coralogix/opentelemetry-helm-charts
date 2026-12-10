@@ -431,6 +431,8 @@ processors:
       # No trace link: pg_stat_statements keeps the first execution's text, so its traceparent names an old trace.
       - replace_pattern(attributes["db.query.text"], "\\s*/\\*[\\s\\S]*?\\*/", "") where attributes["db.query.text"] != nil
       - set(attributes["db.query.text"], Concat([Substring(attributes["db.query.text"], 0, 4000), "... (cut at 4 KB)"], "")) where attributes["db.query.text"] != nil and Len(attributes["db.query.text"]) > 4000
+      # Mask quoted values, for example from view conditions, like the RDS plans. Before the cut, so no half value stays.
+      - replace_pattern(attributes["postgresql.query_plan"], "'(?:[^'\"\\\\]|\\\\.|'')*'", "'?'") where attributes["postgresql.query_plan"] != nil
       - set(attributes["postgresql.query_plan"], Concat([Substring(attributes["postgresql.query_plan"], 0, 24000), "... (plan cut at 24 KB)"], "")) where attributes["postgresql.query_plan"] != nil and Len(attributes["postgresql.query_plan"]) > 24000
       # The SQL sanitizer also rewrites string bodies.
       - set(attributes["dbm.plan_body"], body)

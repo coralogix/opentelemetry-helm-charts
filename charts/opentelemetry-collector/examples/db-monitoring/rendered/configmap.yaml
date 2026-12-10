@@ -354,6 +354,8 @@ data:
           - set(attributes["db.query.text"], Concat([Substring(attributes["db.query.text"],
             0, 4000), "... (cut at 4 KB)"], "")) where attributes["db.query.text"] !=
             nil and Len(attributes["db.query.text"]) > 4000
+          - replace_pattern(attributes["postgresql.query_plan"], "'(?:[^'\"\\\\]|\\\\.|'')*'",
+            "'?'") where attributes["postgresql.query_plan"] != nil
           - set(attributes["postgresql.query_plan"], Concat([Substring(attributes["postgresql.query_plan"],
             0, 24000), "... (plan cut at 24 KB)"], "")) where attributes["postgresql.query_plan"]
             != nil and Len(attributes["postgresql.query_plan"]) > 24000

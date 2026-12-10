@@ -362,7 +362,11 @@ class DbMonitoringTests(unittest.TestCase):
     def test_collector_shapes_query_plans_like_the_explain_functions_return_them(self):
         config = render(values(target(metrics={"enabled": False}, queryPlans={"enabled": True})))
         pipeline = config["service"]["pipelines"][f"logs/{PREFIX}orders_plans"]
-        plan = json.dumps([{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders"}}])
+        # A view's conditions reach the plan as literals, including quotes and backslashes.
+        plan = json.dumps([{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders_2024",
+                                     "Filter": "((email <> 'ceo@acme.example'::text) AND (tenant = 'it''s \\ acme'::text) AND (amount > 1000))"}}])
+        masked = json.dumps([{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders_2024",
+                                       "Filter": "((email <> '?'::text) AND (tenant = '?'::text) AND (amount > 1000))"}}])
         inputs = [{
             "body": "estimated plan", "event.name": "db.server.query_plan", "db.plan.source": "statements",
             "db.namespace": "orders", "postgresql.queryid": "-42", "postgresql.query_plan": plan,
@@ -383,7 +387,7 @@ class DbMonitoringTests(unittest.TestCase):
         statements, attributes = by_source["statements"]
         self.assertEqual(statements["body"]["stringValue"], "estimated plan")
         self.assertEqual(attributes["db.query.text"], "SELECT * FROM orders WHERE email = ? AND id = ?")
-        self.assertEqual(attributes["postgresql.query_plan"], plan)
+        self.assertEqual(attributes["postgresql.query_plan"], masked)
         # The traceparent belongs to the statement's first execution, so the plan stays unlinked.
         self.assertNotIn("trace.id", attributes)
         self.assertFalse(statements.get("traceId"))
