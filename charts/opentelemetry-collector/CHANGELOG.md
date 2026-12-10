@@ -4,7 +4,7 @@
 
 ### v0.144.1 / 2026-12-10
 
-- [Change] `presets.dbMonitoring.postgresql[].queryPlans`: collect PostgreSQL estimated plans through the `otel.explain_top` and `otel.explain_running` functions, shipped in `config/db-monitoring/postgresql-explain.sql`. The functions plan as the table owner, so the monitoring role needs only `pg_monitor`. Plans are `db.server.query_plan` events with `db.plan.source` set to `statements` or `activity`, sent through the slow queries exporter. The collector calls a function only when it is installed and the login can run it, so a missing function gives no plans and no errors. On by default: plans appear once a DBA installs the functions.
+- [Change] `presets.dbMonitoring.postgresql[].queryPlans`: collect PostgreSQL estimated plans through the `otel.explain_top` and `otel.explain_running` functions, shipped in `config/db-monitoring/postgresql-explain.sql`. The functions plan as the table owner, so the monitoring role needs only `pg_monitor`. The script grants `pg_read_all_stats` to the table owner. The functions skip the collector login's own statements and skip statements on locked tables. Plans are `db.server.query_plan` events with `db.plan.source` set to `statements` or `activity`, sent through the slow queries exporter. The collector calls a function only when it is installed and the login can run it, so a missing function gives no plans and no errors. On by default: plans appear once a DBA installs the functions.
 - [Breaking] Stop the PostgreSQL receiver's own EXPLAIN for top queries and remove `topQueries.planCacheTTL` for PostgreSQL targets.
 
 ### v0.144.0 / 2026-12-07

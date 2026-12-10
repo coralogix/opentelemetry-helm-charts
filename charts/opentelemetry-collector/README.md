@@ -202,7 +202,8 @@ The collector calls a function only when it exists and the target's `username` c
 Until then, the database sends no plans and logs no errors.
 Install [`config/db-monitoring/postgresql-explain.sql`](config/db-monitoring/postgresql-explain.sql)
 in each selected database. Set `owner` to the role that owns the tables and `monitor`
-to the target's `username`.
+to the target's `username`. The script grants `pg_read_all_stats` to `owner`, so the
+functions can see statements that other roles run.
 
 ```bash
 psql -v owner=app -v monitor=otel -d orders -f postgresql-explain.sql
@@ -261,7 +262,9 @@ By default, the preset filters out query events, activity snapshots, and RDS
 plan logs for the target login, `otel`, `rdsadmin`, and `otel_catalog`.
 Set `excludeUsers` on the target to replace the list. Use `excludeUsers: []`
 to disable user filtering. The filter runs after collection, so those users
-can still count toward the receiver's query limits.
+can still count toward the receiver's query limits. Estimated plans carry no user,
+so `excludeUsers` does not apply to them. The plan functions skip the target
+login's own statements.
 Set `excludeDatabases` to exclude logical databases from native metrics, top
 queries, native samples, and per-database table and schema receivers. The default
 excludes `rdsadmin` for targets with an RDS endpoint, IAM database auth, RDS log

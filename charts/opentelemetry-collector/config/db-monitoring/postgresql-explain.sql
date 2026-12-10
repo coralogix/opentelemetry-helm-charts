@@ -2,11 +2,13 @@
 -- Run in each database listed in the target's `databases`, as a role that can create objects owned by :owner:
 --   psql -v owner=app -v monitor=otel -d orders -f postgresql-explain.sql
 -- owner:   the role that owns the application tables. The functions plan as this role.
+--          It gets pg_read_all_stats to see statements that other roles run.
 -- monitor: the collector's login (the target's `username`).
 -- The functions never execute a statement: EXPLAIN without ANALYZE, in a read-only transaction.
 CREATE SCHEMA IF NOT EXISTS otel AUTHORIZATION :"owner";
 REVOKE ALL ON SCHEMA otel FROM PUBLIC;
 GRANT USAGE ON SCHEMA otel TO :"monitor";
+GRANT pg_read_all_stats TO :"owner";
 
 -- The top statements of this database, planned generically as the table owner.
 CREATE OR REPLACE FUNCTION otel.explain_top(n int DEFAULT 10)
@@ -19,12 +21,14 @@ DECLARE
   p json;
 BEGIN
   SET TRANSACTION READ ONLY;
-  PERFORM set_config('statement_timeout', '5s', true);
+  -- Skip a statement whose table is locked, for example by a migration.
+  PERFORM set_config('lock_timeout', '1s', true);
   FOR r IN
     SELECT s.queryid AS qid, s.query AS q
     FROM pg_stat_statements s
     WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
       AND s.toplevel
+      AND s.userid <> (SELECT oid FROM pg_roles WHERE rolname = session_user)  -- not the collector's own statements
       AND s.query ~* '^\s*(select|insert|update|delete|with)\s'
       AND s.query !~* '(explain_top|pg_stat_|pg_catalog\.|information_schema)'
       AND position(';' IN rtrim(s.query, '; ')) = 0
@@ -54,7 +58,8 @@ LANGUAGE plpgsql STRICT SECURITY DEFINER SET search_path = pg_catalog, public AS
 DECLARE r record; p json;
 BEGIN
   SET TRANSACTION READ ONLY;
-  PERFORM set_config('statement_timeout', '2s', true);
+  -- Skip a statement whose table is locked, for example by a migration.
+  PERFORM set_config('lock_timeout', '1s', true);
   FOR r IN
     SELECT DISTINCT ON (s.queryid) s.queryid AS qid, s.query AS q
     FROM pg_stat_activity a
@@ -62,7 +67,7 @@ BEGIN
       ON s.queryid = a.query_id AND s.toplevel
      AND s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
     WHERE a.datname = current_database() AND a.state = 'active'
-      AND a.backend_type = 'client backend' AND a.pid <> pg_backend_pid()
+      AND a.backend_type = 'client backend' AND a.usename <> session_user  -- not the collector's own statements
       AND s.query ~* '^\s*(select|insert|update|delete|with|table)\s'
       AND s.query !~* '(explain_|pg_stat_|pg_catalog\.|information_schema)'
       AND position(';' IN rtrim(s.query, '; ')) = 0
