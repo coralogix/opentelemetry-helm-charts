@@ -92,7 +92,7 @@ The chart also provides several presets, detailed below, to help configure impor
 ### Database monitoring
 
 > [!WARNING]
-> Database monitoring is highly experimental. It may introduce breaking changes, not work or be removed at any time.
+> Database monitoring is a beta feature. It may introduce breaking changes.
 
 Use `presets.dbMonitoring` to monitor PostgreSQL and MySQL targets. Each target creates its own
 pipelines. Use one collector replica to avoid collecting the same database more than once.
@@ -107,6 +107,74 @@ monitoring header. The Collector's built-in self-scrape can share that exporter.
 The PostgreSQL preset supports password and AWS IAM database authentication.
 
 #### PostgreSQL
+
+##### Requirements
+
+| Feature | Needs |
+| --- | --- |
+| Metrics, top queries, catalog | `CONNECT` on each selected database and the `pg_monitor` role |
+| WAL size metric | `EXECUTE` on `pg_catalog.pg_ls_waldir()` |
+| Top queries | `pg_stat_statements` loaded on the server and created in `connectDatabase` |
+| Query samples and activity snapshots | PostgreSQL 14 or later |
+| Estimated plans | PostgreSQL 16 or later, `pg_stat_statements` created in each selected database, and the plan functions installed (step 2) |
+
+A database administrator must grant these permissions. The chart does not change the
+database. See the [PostgreSQL receiver prerequisites](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/receiver/postgresqlreceiver/README.md).
+
+##### Install
+
+**Step 1. Create the monitoring role.** As a database administrator, create the
+collector's login and grant it `pg_monitor` and `CONNECT` on each database you want
+to monitor. For example:
+
+```sql
+CREATE ROLE otel LOGIN PASSWORD '...';
+GRANT pg_monitor TO otel;
+GRANT CONNECT ON DATABASE orders TO otel;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_ls_waldir() TO otel;  -- optional, for the WAL size metric
+```
+
+Top queries and plans read `pg_stat_statements`. Add it to `shared_preload_libraries`
+on the server, then create it in `connectDatabase` and in each database that should get
+plans:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+```
+
+For RDS or Aurora with IAM authentication, also grant `rds_iam` to the role. See
+[AWS RDS and Aurora](#aws-rds-and-aurora).
+
+**Step 2. Install the plan functions (optional).** Estimated plans are on by default.
+To get them, run [`config/db-monitoring/postgresql-explain.sql`](config/db-monitoring/postgresql-explain.sql)
+once in each database listed in the target's `databases`:
+
+```bash
+psql -v owner=app -v monitor=otel -d orders -f postgresql-explain.sql
+```
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `owner` | Yes | The role that owns the application tables. The functions plan as this role. |
+| `monitor` | Yes | The collector's login (the target's `username`). |
+| `schemas` | No | The schemas where the application finds unqualified table names, in `search_path` order. Default: `public`. Example: `-v schemas='shop, public'`. List only schemas that untrusted roles cannot create objects in. |
+
+Run the script as a role that is a member of `owner` and can grant `pg_read_all_stats`,
+for example a superuser. The script grants `pg_read_all_stats` to `owner`, so the
+functions can see statements that other roles run. To update the functions, run the
+script again. If you skip this step, the collector sends no plans and logs no errors.
+
+**Step 3. Store the password in a Secret.** Create the Secret before you deploy the
+chart. With IAM authentication, skip this step.
+
+```bash
+kubectl create secret generic db-monitoring --from-literal=orders-password='...'
+```
+
+The password stays as an environment variable reference in the collector ConfigMap.
+Do not put a real password in chart values.
+
+**Step 4. Configure the chart.**
 
 ```yaml
 mode: deployment
@@ -132,32 +200,37 @@ extraEnvs:
         key: orders-password
 ```
 
-Create the Secret before deploying the chart. The password stays as an environment
-variable reference in the collector ConfigMap. Do not put a real password in chart values.
+For a complete dedicated collector, see [the example](examples/db-monitoring/values.yaml).
+It disables the OTLP receiver, Service, and OTLP ports, and uses one replica with
+`Recreate` updates.
 
-Target names must be unique within `postgresql`. Use lowercase letters, digits, and
-hyphens. Names form the receiver and pipeline IDs. Reordering targets does not change
-those IDs. Set `instanceId` to a stable database identity. It is the default value for
-`cx.db.instance.id` and the fallback for catalog IDs.
+##### Target settings
 
-The port defaults to `5432`. `connectDatabase` defaults to `postgres`.
-`databases` defaults to `[connectDatabase]`. List the databases whose metrics and
-schemas you want to collect. Native query receivers collect across the instance and
-honor `excludeDatabases`. Instance health and settings can include other databases.
+- **`name`**: unique within `postgresql`. Use lowercase letters, digits, and hyphens.
+  Names form the receiver and pipeline IDs. Reordering targets does not change those IDs.
+- **`instanceId`**: a stable database identity. It is the default value for
+  `cx.db.instance.id` and the fallback for catalog IDs.
+- **`port`**: defaults to `5432`.
+- **`connectDatabase`**: defaults to `postgres`.
+- **`databases`**: the databases whose metrics, schemas, and plans you want to collect.
+  Defaults to `[connectDatabase]`. Native query receivers collect across the instance and
+  honor `excludeDatabases`. Instance health and settings can include other databases.
+- **`username` and `auth`**: each target needs a `username` and one method under `auth`:
+  `auth.password` or `auth.aws_iam`. All receivers for the target use that login.
+- **`tls`**: TLS is on and verifies the server certificate and name by default. Use
+  `tls.ca_file` for a private CA, and `tls.cert_file` and `tls.key_file` for client
+  certificates. Mount certificate files with `extraVolumes` and `extraVolumeMounts`.
+  Set `tls.insecure: true` only for a connection that does not use TLS. The settings apply
+  to both native PostgreSQL and SQL receivers.
+- **`resourceAttributes`**: metadata that describes the database, such as
+  `k8s.cluster.name`, `k8s.namespace.name`, `k8s.statefulset.name`, or cloud attributes.
+  Database pipelines do not use the collector's host enrichment processors. The preset
+  sets `db.system.name`, `server.address`, `server.port`, and `cx.db.instance.id` from
+  the connection and identity fields.
 
-TLS is enabled and verifies the server certificate and name by default. Use
-`tls.ca_file` for a private CA. Mount certificate files with `extraVolumes` and
-`extraVolumeMounts`. Client certificates use `tls.cert_file` and `tls.key_file`.
-Set `tls.insecure: true` only for a database connection that does not use TLS.
-The preset applies these settings to both native PostgreSQL and SQL receivers.
+##### Collection and schedules
 
-Add database metadata through `resourceAttributes`, such as `k8s.cluster.name`,
-`k8s.namespace.name`, `k8s.statefulset.name`, or cloud attributes. These attributes describe
-the database. Database pipelines do not use the collector's host enrichment processors.
-The preset sets `db.system.name`, `server.address`, `server.port`, and `cx.db.instance.id`
-from the connection and identity fields.
-
-Configure schedules under `receivers` on each PostgreSQL target.
+Configure schedules under `receivers` on each target.
 
 | Receiver setting | Collection | Default interval | Enabled by |
 | --- | --- | --- | --- |
@@ -172,73 +245,71 @@ Configure schedules under `receivers` on each PostgreSQL target.
 | `receivers.details` | Instance settings snapshot | `5m` | `catalog.enabled` |
 | `receivers.schema` | Schema snapshot in each selected database | `5m` | `catalog.enabled` |
 
-Each receiver accepts `collectionInterval`, `initialDelay`, and `timeout`.
-The target's `collectionInterval` overrides the defaults for performance, health,
-tables, and native query samples. Per-receiver settings take precedence.
-The instance snapshot starts after `30s` by default. Schema snapshots start after
-`3m` for self-hosted PostgreSQL and `30s` for RDS or Aurora. Catalog events report
-their receiver's collection interval.
-Activity snapshots run independently of native query samples and top queries.
-Activity snapshots and native query samples require PostgreSQL 14 or later
-and access to session details, which `pg_monitor` provides.
-Activity snapshots include idle sessions whose state changed within the
-configured activity collection interval. The health receiver reports open
-client connections, including monitoring connections, in
-`db.server.connection.count`. Both engines label this gauge with
-`database`, `user`, and `state`. Sum the series with `state="idle"`
-for the idle total, or all series for the open total on an instance.
-For PostgreSQL, `database` is the connected database and `state` keeps
-PostgreSQL values such as `idle in transaction`. The `pg_monitor` role lets
-the receiver read session states for all users.
-Estimated plans are on by default (`queryPlans.enabled`). The collector does not run
-EXPLAIN itself. It calls the `otel.explain_top` and `otel.explain_running` functions
-in each selected database and sends each plan as a `db.server.query_plan` event with
-`db.plan.source` set to `statements` or `activity`. The functions plan as the table
-owner, so the monitoring role needs no access to application tables. They never
-execute a statement: they run `EXPLAIN (GENERIC_PLAN)` without `ANALYZE` in a
-read-only transaction. They need PostgreSQL 16 or later and `pg_stat_statements`
-in each selected database. Running statements are planned from their normalized text
-in `pg_stat_statements`, so plans contain no values from the running statement.
-The functions plan `SELECT`, `TABLE`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `WITH`, and
-`VALUES` statements. Before planning, they repair normalized text that does not parse,
-such as `interval $1` or `EXTRACT($1 FROM x)`. They skip a statement when a lock on one
-of its tables blocks planning for `1s`. Quoted values in a plan, for example from a view's
-conditions, are masked as `'?'`. Plans longer than 24 KB are cut. Plans carry no
-trace link, because `pg_stat_statements` keeps only the text of the first execution.
-Plans of top statements start after `2m`. Plans of running statements start at the
-first `15s` run that finds an active statement.
-The collector calls a function only when it exists and the target's `username` can run it.
-Until then, the collector sends no plans, and neither the collector nor the database logs errors.
-Install [`config/db-monitoring/postgresql-explain.sql`](config/db-monitoring/postgresql-explain.sql)
-in each selected database. Set `owner` to the role that owns the tables and `monitor`
-to the target's `username`. The script grants `pg_read_all_stats` to `owner`, so the
-functions can see statements that other roles run. The functions resolve unqualified
-table names in `public`. If the application uses other schemas, set `schemas` to its
-search path, for example `-v schemas='shop, public'`. List only schemas that untrusted
-roles cannot create objects in. Run the script as a role that is a member of `owner` and
-can grant `pg_read_all_stats`, for example a superuser. The script can run again to
-update the functions.
+- Each receiver accepts `collectionInterval`, `initialDelay`, and `timeout`.
+- The target's `collectionInterval` overrides the defaults for performance, health,
+  tables, and native query samples. Per-receiver settings take precedence.
+- The instance snapshot starts after `30s`. Schema snapshots start after `3m` for
+  self-hosted PostgreSQL and `30s` for RDS or Aurora. Catalog events report their
+  receiver's collection interval.
+- Plans of top statements start after `2m`. Plans of running statements start at the
+  first `15s` run that finds an active statement.
+- Activity snapshots run independently of native query samples and top queries. They
+  include idle sessions whose state changed within the activity collection interval.
+  Activity snapshots and native query samples need access to session details, which
+  `pg_monitor` provides.
 
-```bash
-psql -v owner=app -v monitor=otel -d orders -f postgresql-explain.sql
-```
+The health receiver reports open client connections, including monitoring connections,
+in `db.server.connection.count`, labeled with `database`, `user`, and `state`. Sum the
+series with `state="idle"` for the idle total, or all series for the open total on an
+instance. For PostgreSQL, `database` is the connected database, and `state` keeps
+PostgreSQL values such as `idle in transaction`. The `pg_monitor` role lets the receiver
+read session states for all users.
 
-Each target requires a `username` and one method under `auth`. All receivers for
-the target use that login. Set the password under `auth.password`.
+##### Estimated plans
 
-For RDS or Aurora, set the database user in `username` and the AWS region in `auth.aws_iam.region`.
-Use the RDS endpoint and TLS. Configure the collector workload's IAM identity for
-`rds-db:connect` and grant the database user `rds_iam`.
+The collector does not run EXPLAIN itself. It calls the `otel.explain_top` and
+`otel.explain_running` functions in each selected database (see step 2 of
+[Install](#install)) and sends each plan as a `db.server.query_plan` event.
 
-The preset defaults `cloud.provider` to `aws` and `cloud.platform` to `aws_rds`
-for detected RDS or Aurora PostgreSQL targets.
-Supply the database's `cloud.account.id` through `resourceAttributes`.
-For `auth.aws_iam` targets with an RDS endpoint, all of the target's telemetry also gets
-`cloud.region` from the endpoint, plus `aws.rds.db_instance_identifier` from an instance
-endpoint or `aws.rds.db_cluster_identifier` from a cluster writer or reader endpoint.
+- **Safe by design.** The functions plan as the table owner, so the monitoring role needs
+  no access to application tables. They never execute a statement: they run
+  `EXPLAIN (GENERIC_PLAN)` without `ANALYZE` in a read-only transaction.
+- **What gets planned.** `SELECT`, `TABLE`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `WITH`,
+  and `VALUES` statements. Text that does not parse, such as `interval $1` or
+  `EXTRACT($1 FROM x)`, is repaired before planning. Running statements are planned from
+  their normalized text in `pg_stat_statements`, so their plans contain no values.
+- **What gets skipped.** A statement whose table is locked for more than `1s`, and the
+  statements of the target login and of every role it can switch to with `SET ROLE`.
+  Plans carry no user, so `excludeUsers` does not apply to them.
+- **Plan content.** Quoted values, for example from a view's conditions, are masked as
+  `'?'`. Plans longer than 24 KB are cut. Plans carry no trace link, because
+  `pg_stat_statements` keeps only the text of the first execution.
+- **Not installed yet.** The collector calls a function only when it exists and the
+  target's `username` can run it. Until then, the collector sends no plans, and neither
+  the collector nor the database logs errors.
+
+Plan events set `db.plan.source` to `statements` or `activity`. To turn plans off, set
+`queryPlans.enabled: false` on the target.
+
+##### AWS RDS and Aurora
+
+**IAM authentication.** Set the database user in `username` and the AWS region in
+`auth.aws_iam.region`. Use the RDS endpoint and TLS. Give the collector workload's IAM
+identity `rds-db:connect`, and grant the database user `rds_iam`. See the
+[AWS IAM database auth extension](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/extension/dbauth/awsiamdbauthextension/README.md).
+
+**Resource attributes.** For detected RDS or Aurora targets, the preset defaults
+`cloud.provider` to `aws` and `cloud.platform` to `aws_rds`. Supply the database's
+`cloud.account.id` through `resourceAttributes`. For `auth.aws_iam` targets with an RDS
+endpoint, all of the target's telemetry also gets:
+
+- `cloud.region` from the endpoint;
+- `aws.rds.db_instance_identifier` from an instance endpoint, or
+  `aws.rds.db_cluster_identifier` from a cluster writer or reader endpoint.
+
 Proxy and custom endpoints give only the region. `resourceAttributes` override these values.
 
-For `auth.aws_iam` targets, the catalog derives the following values.
+**Catalog identity.** For `auth.aws_iam` targets, the catalog derives these values:
 
 - **Catalog IDs.** Direct RDS and Aurora instance endpoints supply the ID for both
   `db.instance.id` and `db.schema.instance.id`. Other targets, including cluster
@@ -253,11 +324,11 @@ For `auth.aws_iam` targets, the catalog derives the following values.
 - **Region.** `cloud.region` comes from Aurora replication data when it gives one
   region for the connected instance. A regional AWS endpoint supplies the fallback.
 
-The catalog uses the same discovered region on `db.instance` and `db.schema`.
-It reports the discovered AWS instance ID and engine on `db.instance`.
-Inventory uses the region, AWS account, and catalog ID to link the records.
-Put fallback values in the target's `resourceAttributes`, for example when `host`
-is a custom DNS name instead of an RDS endpoint.
+The catalog uses the same discovered region on `db.instance` and `db.schema`, and
+reports the discovered AWS instance ID and engine on `db.instance`. Inventory uses the
+region, AWS account, and catalog ID to link the records. Put fallback values in the
+target's `resourceAttributes`, for example when `host` is a custom DNS name instead of
+an RDS endpoint:
 
 ```yaml
 # Settings on a PostgreSQL target
@@ -271,46 +342,44 @@ resourceAttributes:
   cloud.region: us-east-1
 ```
 
-See the [AWS IAM database auth extension](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/extension/dbauth/awsiamdbauthextension/README.md).
+**Actual plans from RDS logs.** Enable `rdsLogs` on a target to collect actual query
+plans from its CloudWatch PostgreSQL log group. The receiver reads JSON `auto_explain`
+plans with a query ID and applies the target's user exclusions.
 
-The monitoring role needs `CONNECT` on each selected database and `pg_monitor`.
-The WAL size metric also needs `EXECUTE` on `pg_catalog.pg_ls_waldir()`.
-The database administrator must grant these permissions. The chart does not change the database.
-Top query collection needs `pg_stat_statements` loaded on the server and created in
-`connectDatabase`. See the [PostgreSQL receiver prerequisites](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/receiver/postgresqlreceiver/README.md).
-By default, the preset filters out query events, activity snapshots, and RDS
-plan logs for the target login, `otel`, `rdsadmin`, and `otel_catalog`.
-Set `excludeUsers` on the target to replace the list. Use `excludeUsers: []`
-to disable user filtering. The filter runs after collection, so those users
-can still count toward the receiver's query limits. Estimated plans carry no user,
-so `excludeUsers` does not apply to them. The plan functions skip statements of the
-target login and of every role it can switch to with `SET ROLE`.
-Set `excludeDatabases` to exclude logical databases from native metrics, top
-queries, native samples, and per-database table and schema receivers. The default
-excludes `rdsadmin` for targets with an RDS endpoint, IAM database auth, RDS log
-collection, or `cloud.platform: aws_rds`. Set `excludeDatabases: []` to clear it.
+1. Configure PostgreSQL log exports and `auto_explain.log_format = json` on the database.
+   See the [RDS log export guide](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_LogAccess.Concepts.PostgreSQL.html).
+2. Give the collector's AWS identity `logs:FilterLogEvents` on the log group.
+3. Enable it on the target:
 
-For RDS or Aurora PostgreSQL, enable `rdsLogs` on a target to collect actual
-query plans from its CloudWatch PostgreSQL log group. The receiver reads JSON
-`auto_explain` plans with a query ID and applies the target's query user exclusions.
-Configure PostgreSQL log exports and `auto_explain.log_format = json` on the database.
-Give the Collector's AWS identity `logs:FilterLogEvents` on the log group.
-See the [RDS log export guide](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_LogAccess.Concepts.PostgreSQL.html).
+   ```yaml
+   # Settings on a PostgreSQL target
+   rdsLogs:
+     enabled: true
+   ```
 
-```yaml
-# Settings on a PostgreSQL target
-rdsLogs:
-  enabled: true
-```
+| Setting | Default |
+| --- | --- |
+| `rdsLogs.logGroup` | `/aws/rds/instance/<name>/postgresql`, where `name` is the target name. Set it if the RDS instance identifier differs from the target name, or for an Aurora cluster log group. |
+| `rdsLogs.region` | `auth.aws_iam.region`. Set it for a password-authenticated target. |
+| `rdsLogs.pollInterval` | `30s` |
+| `rdsLogs.initialLookback` | `1m` |
+| `rdsLogs.logStreams` | All streams. For an Aurora cluster log group, list the streams of the instances this target represents. |
 
-The default group is `/aws/rds/instance/<name>/postgresql`, where `name` is the
-target name. Set `rdsLogs.logGroup` if the RDS instance identifier differs from
-the target name or if you use an Aurora cluster log group.
-`rdsLogs.region` defaults to `auth.aws_iam.region`. Set it explicitly for a
-password-authenticated target. `pollInterval` defaults to `30s` and
-`initialLookback` to `1m`. For an Aurora cluster log group, use `logStreams` to
-limit collection to the streams for the instances this target represents. This pipeline exports
-plan events to the same destinations as query samples and top queries.
+This pipeline exports plan events to the same destinations as query samples and top queries.
+
+##### Filtering users and databases
+
+- **Users.** By default, the preset filters out query events, activity snapshots, and RDS
+  plan logs for the target login, `otel`, `rdsadmin`, and `otel_catalog`. Set
+  `excludeUsers` to replace the list, or `excludeUsers: []` to turn user filtering off.
+  The filter runs after collection, so those users can still count toward the receiver's
+  query limits.
+- **Databases.** Set `excludeDatabases` to exclude logical databases from native metrics,
+  top queries, native samples, and per-database table and schema receivers. The default
+  excludes `rdsadmin` for targets with an RDS endpoint, IAM database auth, RDS log
+  collection, or `cloud.platform: aws_rds`. Set `excludeDatabases: []` to clear it.
+
+##### Catalog
 
 Catalog collection opens a direct connection to each selected database. It does not
 need `dblink`. It emits one `db.instance` entity per target and one `db.schema` entity
@@ -318,24 +387,27 @@ per database. Schema entity IDs include both the instance ID and `db.namespace`.
 Each schema snapshot contains at most 300 tables or views and reports truncation.
 Schemas from different databases remain separate, even when their definitions match.
 
-Metrics use the exporters from `config.service.pipelines.metrics`. Query events use the
-exporters from `config.service.pipelines.logs`. Keep those base pipelines configured for
-the features you enable, even when OTLP is disabled. After the DB pipelines inherit their
-exporters, the chart removes pipelines without receivers or exporters. This keeps the
-DB pipelines and any collector self metrics without an unused OTLP receiver.
-For each Coralogix destination, the preset sends query samples, top queries, and
-plans to subsystem `postgresql-slow-queries`. It sends catalog events with
-application `resource`, subsystem `catalog`, and the metadata ingress header.
-PostgreSQL query events use `event.name` and `postgresql.queryid`. Plan events carry
-the plan in `postgresql.query_plan`, with `db.plan.source`, `db.namespace`, and
-`db.query.text`. Top query events carry no plan. Sample events with SQLCommenter
-trace context include `trace.id` and `span.id`. Plan events have no trace link.
-Other exporters receive both kinds of events as logs.
+##### Exporters and events
+
+- Metrics use the exporters from `config.service.pipelines.metrics`. Query events use
+  the exporters from `config.service.pipelines.logs`. Keep those base pipelines
+  configured for the features you enable, even when OTLP is disabled. After the DB
+  pipelines inherit their exporters, the chart removes pipelines without receivers or
+  exporters. This keeps the DB pipelines and any collector self metrics without an
+  unused OTLP receiver.
+- For each Coralogix destination, the preset sends query samples, top queries, and
+  plans to subsystem `postgresql-slow-queries`. It sends catalog events with application
+  `resource`, subsystem `catalog`, and the metadata ingress header. Other exporters
+  receive both kinds of events as logs.
+- Query events use `event.name` and `postgresql.queryid`. Plan events carry the plan in
+  `postgresql.query_plan`, with `db.plan.source`, `db.namespace`, and `db.query.text`.
+  Top query events carry no plan. Sample events with SQLCommenter trace context include
+  `trace.id` and `span.id`. Plan events have no trace link.
+
+##### Overrides
 
 Use `config` to override a generated receiver or pipeline. For example, the metrics
 receiver for target `orders` is `postgresql/db_monitoring_postgresql_orders_metrics`.
-See [the dedicated collector example](examples/db-monitoring/values.yaml). It disables the
-OTLP receiver, Service, and OTLP ports. It uses one replica with `Recreate` updates.
 
 #### MySQL
 
