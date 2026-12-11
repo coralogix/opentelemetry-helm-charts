@@ -705,7 +705,7 @@
                     }
                   },
                   "queryPlans": {
-                    "description": "Collect estimated plans through the otel.explain_top and otel.explain_running functions. Plans appear once config/db-monitoring/postgresql-explain.sql is installed in each selected database.",
+                    "description": "Collect estimated plans through the otel.explain_top and otel.explain_running functions. Needs PostgreSQL 16 or later. Plans appear once config/db-monitoring/postgresql-explain.sql is installed in each selected database.",
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {

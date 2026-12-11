@@ -167,7 +167,7 @@ Configure schedules under `receivers` on each PostgreSQL target.
 | `receivers.querySamples` | Native query samples (up to 20 per run) | `60s` | `querySamples.enabled` |
 | `receivers.activitySnapshots` | Session snapshots from `pg_stat_activity` | `10s` | `activitySnapshots.enabled` |
 | `receivers.topQueries` | Up to 200 top queries per run | `60s` | `topQueries.enabled` |
-| `receivers.queryPlans` | Estimated plans of the 10 top statements in each selected database | `5m` | `queryPlans.enabled` |
+| `receivers.queryPlans` | Estimated plans of the 10 statements with the most total execution time in each selected database | `5m` | `queryPlans.enabled` |
 | `receivers.runningQueryPlans` | Estimated plans of up to 10 running statements in each selected database | `15s` | `queryPlans.enabled` |
 | `receivers.details` | Instance settings snapshot | `5m` | `catalog.enabled` |
 | `receivers.schema` | Schema snapshot in each selected database | `5m` | `catalog.enabled` |
@@ -197,17 +197,27 @@ in each selected database and sends each plan as a `db.server.query_plan` event 
 owner, so the monitoring role needs no access to application tables. They never
 execute a statement: they run `EXPLAIN (GENERIC_PLAN)` without `ANALYZE` in a
 read-only transaction. They need PostgreSQL 16 or later and `pg_stat_statements`
-in each selected database. The first plans arrive after `2m`. Quoted values in a plan,
-for example from a view's conditions, are masked as `'?'`.
+in each selected database. Running statements are planned from their normalized text
+in `pg_stat_statements`, so plans contain no values from the running statement.
+The functions plan `SELECT`, `TABLE`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `WITH`, and
+`VALUES` statements. Before planning, they repair normalized text that does not parse,
+such as `interval $1` or `EXTRACT($1 FROM x)`. They skip a statement when a lock on one
+of its tables blocks planning for `1s`. Quoted values in a plan, for example from a view's
+conditions, are masked as `'?'`. Plans longer than 24 KB are cut. Plans carry no
+trace link, because `pg_stat_statements` keeps only the text of the first execution.
+Plans of top statements start after `2m`. Plans of running statements start at the
+first `15s` run that finds an active statement.
 The collector calls a function only when it exists and the target's `username` can run it.
-Until then, the database sends no plans and logs no errors.
+Until then, the collector sends no plans, and neither the collector nor the database logs errors.
 Install [`config/db-monitoring/postgresql-explain.sql`](config/db-monitoring/postgresql-explain.sql)
 in each selected database. Set `owner` to the role that owns the tables and `monitor`
 to the target's `username`. The script grants `pg_read_all_stats` to `owner`, so the
 functions can see statements that other roles run. The functions resolve unqualified
 table names in `public`. If the application uses other schemas, set `schemas` to its
 search path, for example `-v schemas='shop, public'`. List only schemas that untrusted
-roles cannot create objects in.
+roles cannot create objects in. Run the script as a role that is a member of `owner` and
+can grant `pg_read_all_stats`, for example a superuser. The script can run again to
+update the functions.
 
 ```bash
 psql -v owner=app -v monitor=otel -d orders -f postgresql-explain.sql
@@ -246,7 +256,8 @@ For `auth.aws_iam` targets, the catalog derives the following values.
 The catalog uses the same discovered region on `db.instance` and `db.schema`.
 It reports the discovered AWS instance ID and engine on `db.instance`.
 Inventory uses the region, AWS account, and catalog ID to link the records.
-Put fallback values in the target's `resourceAttributes`.
+Put fallback values in the target's `resourceAttributes`, for example when `host`
+is a custom DNS name instead of an RDS endpoint.
 
 ```yaml
 # Settings on a PostgreSQL target
@@ -255,6 +266,7 @@ auth:
   aws_iam:
     region: us-east-1
 resourceAttributes:
+  cloud.account.id: "123456789012"
   cx.aws.rds.engine: postgres
   cloud.region: us-east-1
 ```
@@ -314,9 +326,10 @@ DB pipelines and any collector self metrics without an unused OTLP receiver.
 For each Coralogix destination, the preset sends query samples, top queries, and
 plans to subsystem `postgresql-slow-queries`. It sends catalog events with
 application `resource`, subsystem `catalog`, and the metadata ingress header.
-PostgreSQL query events use `event.name`, `postgresql.queryid`, and
-`postgresql.query_plan` when a plan is available. Sample and plan events with
-SQLCommenter trace context include `trace.id` and `span.id`.
+PostgreSQL query events use `event.name` and `postgresql.queryid`. Plan events carry
+the plan in `postgresql.query_plan`, with `db.plan.source`, `db.namespace`, and
+`db.query.text`. Top query events carry no plan. Sample events with SQLCommenter
+trace context include `trace.id` and `span.id`. Plan events have no trace link.
 Other exporters receive both kinds of events as logs.
 
 Use `config` to override a generated receiver or pipeline. For example, the metrics

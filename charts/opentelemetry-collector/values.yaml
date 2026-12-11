@@ -229,11 +229,12 @@ presets:
     #     k8s.namespace.name: databases
     #     k8s.statefulset.name: orders-db
     #     # cx.aws.rds.engine: postgres  # Catalog fallback for standard RDS.
+    #     # cloud.account.id: "123456789012"  # AWS account of an RDS or Aurora database.
     #   metrics: {enabled: true}         # Includes health and per-database table metrics.
     #   querySamples: {enabled: true}
     #   activitySnapshots: {enabled: true}
     #   topQueries: {enabled: true}
-    #   queryPlans: {enabled: true}      # Plans appear once config/db-monitoring/postgresql-explain.sql is installed.
+    #   queryPlans: {enabled: true}      # PostgreSQL 16+. Plans appear once config/db-monitoring/postgresql-explain.sql is installed.
     #   catalog: {enabled: true}          # Instance settings and per-database schemas.
   # Adds ECS container logs attributes enrichment processor that extracts container_id from log.file.path
   # NOTE: The preset name is incorrect; it should be ecsContainerAttributes.
