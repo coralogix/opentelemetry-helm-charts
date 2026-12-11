@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -109,7 +110,7 @@ class DbMonitoringTests(unittest.TestCase):
             self.assertFalse(any(p.startswith("resourcedetection/") for p in pipeline["processors"]))
 
     def test_features_are_independent_and_all_disabled_emits_nothing(self):
-        switches = {key: {"enabled": False} for key in ["metrics", "querySamples", "activitySnapshots", "topQueries", "catalog"]}
+        switches = {key: {"enabled": False} for key in ["metrics", "querySamples", "activitySnapshots", "topQueries", "queryPlans", "catalog"]}
         self.assertEqual(render({}), render(values(target(**switches))))
         for feature in switches:
             with self.subTest(feature=feature):
@@ -249,10 +250,10 @@ class DbMonitoringTests(unittest.TestCase):
                 else:
                     render(settings)
 
-    def test_receiver_schedules_and_plan_cache_can_be_set_independently(self):
+    def test_receiver_schedules_can_be_set_independently(self):
         configured = values(target(
             databases=["orders", "billing"], collectionInterval="45s",
-            querySamples={"enabled": True}, topQueries={"enabled": True, "planCacheTTL": "2h"},
+            querySamples={"enabled": True}, topQueries={"enabled": True}, queryPlans={"enabled": True},
             activitySnapshots={"enabled": True}, catalog={"enabled": True},
             receivers={
                 "health": {"collectionInterval": "1m"},
@@ -260,6 +261,8 @@ class DbMonitoringTests(unittest.TestCase):
                 "querySamples": {"collectionInterval": "10s", "initialDelay": "0s"},
                 "activitySnapshots": {"collectionInterval": "15s", "initialDelay": "2s", "timeout": "8s"},
                 "topQueries": {"collectionInterval": "3m", "initialDelay": "30s", "timeout": "20s"},
+                "queryPlans": {"collectionInterval": "10m", "initialDelay": "5s"},
+                "runningQueryPlans": {"collectionInterval": "30s"},
                 "details": {"collectionInterval": "15m", "initialDelay": "1m"},
                 "schema": {"collectionInterval": "30m", "initialDelay": "4m"},
             },
@@ -277,7 +280,10 @@ class DbMonitoringTests(unittest.TestCase):
         for database in ["orders", "billing"]:
             expected[f"sql_query/{PREFIX}orders_tables_{database}"] = "2m"
             expected[f"sql_query/{PREFIX}orders_schema_{database}"] = "30m"
+            expected[f"sql_query/{PREFIX}orders_plans_{database}"] = "10m"
+            expected[f"sql_query/{PREFIX}orders_running_plans_{database}"] = "30s"
             self.assertEqual(receivers[f"sql_query/{PREFIX}orders_schema_{database}"]["initial_delay"], "4m")
+            self.assertEqual(receivers[f"sql_query/{PREFIX}orders_plans_{database}"]["initial_delay"], "5s")
         self.assertEqual({name: receivers[name]["collection_interval"] for name in expected}, expected)
         self.assertEqual(receivers[f"sql_query/{PREFIX}orders_details"]["initial_delay"], "1m")
         samples = receivers[f"postgresql/{PREFIX}orders_samples"]
@@ -289,13 +295,108 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertEqual(activity["initial_delay"], "2s")
         self.assertEqual(activity["timeout"], "8s")
         self.assertEqual(top["top_query_collection"]["collection_interval"], "3m")
-        self.assertEqual(top["top_query_collection"]["query_plan_cache_ttl"], "2h")
+        self.assertNotIn("query_plan_cache_ttl", top["top_query_collection"])
         self.assertTrue(samples["events"]["db.server.query_sample"]["enabled"])
         self.assertFalse(samples["events"]["db.server.top_query"]["enabled"])
         self.assertFalse(top["events"]["db.server.query_sample"]["enabled"])
         self.assertTrue(top["events"]["db.server.top_query"]["enabled"])
         pipeline = config["service"]["pipelines"][f"logs/{PREFIX}orders_queries"]
         self.assertEqual(set(pipeline["receivers"]), {f"postgresql/{PREFIX}orders_queries", f"postgresql/{PREFIX}orders_samples"})
+
+    def test_query_plans_call_explain_functions_in_each_database_and_share_the_queries_exporter(self):
+        config = render({**values(), "presets": {
+            "coralogixExporter": {"enabled": True, "pipelines": ["logs"], "domain": "coralogix.com"},
+            "dbMonitoring": {"enabled": True, "postgresql": [
+                target(databases=["orders", "billing"])]},
+        }})
+        receivers = config["receivers"]
+        self.assertEqual(receivers[f"postgresql/{PREFIX}orders_queries"]["top_query_collection"]["max_explain_each_interval"], 0)
+        plans = config["service"]["pipelines"][f"logs/{PREFIX}orders_plans"]
+        queries = config["service"]["pipelines"][f"logs/{PREFIX}orders_queries"]
+        self.assertEqual(plans["exporters"], queries["exporters"])
+        self.assertIn("coralogix/coralogix_db_monitoring_queries", plans["exporters"])
+        self.assertEqual(config["exporters"]["coralogix/coralogix_db_monitoring_queries"]["subsystem_name"], "postgresql-slow-queries")
+        functions = {}
+        for name in plans["receivers"]:
+            receiver = receivers[name]
+            self.assertEqual((receiver["host"], receiver["username"]), ("orders.example.com", "monitor"))
+            functions[(receiver["database"], receiver["collection_interval"])] = re.search(r"FROM (otel\.\w+\(10\))", receiver["queries"][0]["sql"])[1]
+        self.assertEqual(functions, {
+            ("orders", "5m"): "otel.explain_top(10)", ("billing", "5m"): "otel.explain_top(10)",
+            ("orders", "15s"): "otel.explain_running(10)", ("billing", "15s"): "otel.explain_running(10)",
+        })
+        self.assertNotIn(f"logs/{PREFIX}orders_plans", render(values(target(queryPlans={"enabled": False})))["service"]["pipelines"])
+
+    @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
+    def test_query_plans_skip_functions_the_login_cannot_run_and_keep_text_exact(self):
+        config = render(values(target(queryPlans={"enabled": True})))
+        receivers = config["service"]["pipelines"][f"logs/{PREFIX}orders_plans"]["receivers"]
+        queries = [config["receivers"][name]["queries"][0]["sql"] for name in receivers]
+        reader = "dbm_plans_" + uuid.uuid4().hex
+        rows = lambda: "".join(f"SELECT row_to_json(r) FROM ({query}) r;\n" for query in queries)
+        as_reader = lambda: f"SET ROLE {reader};\n{rows()}RESET ROLE;\n"
+        text = "SELECT 1 /* a\x01b ]]> & < \u00e9 */\r\n"
+        stub = "RETURNS TABLE(queryid bigint, query text, plan text) LANGUAGE sql AS $$ SELECT 42::bigint, %s, '[{\"Plan\": {}}]' $$" % (
+            "E'" + "".join(f"\\x{ord(c):02x}" if ord(c) < 32 else c for c in text) + "'")
+        script = (
+            f"BEGIN;\nCREATE ROLE {reader};\n"
+            + as_reader()  # no otel schema
+            + f"CREATE SCHEMA otel;\nCREATE FUNCTION otel.explain_top(n int) {stub};\nCREATE FUNCTION otel.explain_running(n int) {stub};\n"
+            + "REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA otel FROM PUBLIC;\n"
+            + as_reader()  # no USAGE on the schema
+            + f"GRANT USAGE ON SCHEMA otel TO {reader};\n"
+            + as_reader()  # no EXECUTE on the functions
+            + f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA otel TO {reader};\n"
+            + as_reader()
+            + "ROLLBACK;\n"
+        )
+        result = subprocess.run(["psql", os.environ["DB_MONITORING_TEST_DSN"], "-X", "-At", "-q", "-v", "ON_ERROR_STOP=1"],
+                                input=script, capture_output=True, text=True, check=True)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()], [
+            {"event.name": "db.server.query_plan", "db.plan.source": source, "db.namespace": "postgres",
+             "postgresql.queryid": "42", "db.query.text": text, "postgresql.query_plan": '[{"Plan": {}}]', "body": body}
+            for source, body in [("statements", "estimated plan"), ("activity", "estimated plan of a running query")]
+        ])
+
+    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
+    def test_collector_shapes_query_plans_like_the_explain_functions_return_them(self):
+        config = render(values(target(metrics={"enabled": False}, queryPlans={"enabled": True})))
+        pipeline = config["service"]["pipelines"][f"logs/{PREFIX}orders_plans"]
+        # A view's conditions reach the plan as literals, including quotes and backslashes.
+        plan = json.dumps([{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders_2024",
+                                     "Filter": "((email <> 'ceo@acme.example'::text) AND (tenant = 'it''s \\ acme'::text) AND (amount > 1000))"}}])
+        masked = json.dumps([{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders_2024",
+                                       "Filter": "((email <> '?'::text) AND (tenant = '?'::text) AND (amount > 1000))"}}])
+        inputs = [{
+            "body": "estimated plan", "event.name": "db.server.query_plan", "db.plan.source": "statements",
+            "db.namespace": "orders", "postgresql.queryid": "-42", "postgresql.query_plan": plan,
+            "db.query.text": f"SELECT * FROM orders WHERE email = 'secret' AND id = $1 /* traceparent='{TRACEPARENT}' */",
+        }, {
+            "body": "estimated plan of a running query", "event.name": "db.server.query_plan", "db.plan.source": "activity",
+            "db.namespace": "orders", "postgresql.queryid": "7", "postgresql.query_plan": plan,
+            "db.query.text": "SELECT " + "x" * 5000,
+        }]
+        records = collect_logs(config, pipeline, inputs, [
+            {"type": "json_parser", "parse_to": "attributes"},
+            {"type": "move", "from": "attributes.body", "to": "body"},
+        ])
+        by_source = {}
+        for record in records:
+            attributes = {a["key"]: next(iter(a["value"].values())) for a in record["attributes"]}
+            by_source[attributes.pop("db.plan.source")] = (record, attributes)
+        statements, attributes = by_source["statements"]
+        self.assertEqual(statements["body"]["stringValue"], "estimated plan")
+        self.assertEqual(attributes["db.query.text"], "SELECT * FROM orders WHERE email = ? AND id = ?")
+        self.assertEqual(attributes["postgresql.query_plan"], masked)
+        # The traceparent belongs to the statement's first execution, so the plan stays unlinked.
+        self.assertNotIn("trace.id", attributes)
+        self.assertFalse(statements.get("traceId"))
+        self.assertNotIn("dbm.plan_body", attributes)
+        running, attributes = by_source["activity"]
+        self.assertEqual(running["body"]["stringValue"], "estimated plan of a running query")
+        # Same order as the reference pipeline: cut first, then the sanitizer masks the 4 in the marker.
+        self.assertEqual(attributes["db.query.text"], "SELECT " + "x" * 3993 + "... (cut at ? KB)")
+        self.assertNotIn("trace.id", attributes)
 
     def test_top_queries_and_activity_snapshots_use_separate_default_schedules(self):
         config = render(values(target(collectionInterval="45s")))
@@ -368,6 +469,35 @@ class DbMonitoringTests(unittest.TestCase):
                 attributes = {entry["key"]: entry["value"] for entry in processor["attributes"] if entry["key"] in keys}
                 self.assertEqual(attributes, expected)
 
+    def test_iam_targets_derive_aws_identity_from_the_rds_endpoint(self):
+        iam = {"aws_iam": {"region": "us-east-1"}}
+        suffix = "abcdefghijkl.eu-west-1.rds.amazonaws.com"
+        cases = {
+            "instance": (f"orders-1.{suffix}", {"cloud.region": "eu-west-1", "aws.rds.db_instance_identifier": "orders-1"}),
+            "writer": (f"orders.cluster-{suffix}", {"cloud.region": "eu-west-1", "aws.rds.db_cluster_identifier": "orders"}),
+            "reader": (f"orders.cluster-ro-{suffix}", {"cloud.region": "eu-west-1", "aws.rds.db_cluster_identifier": "orders"}),
+            # Custom and proxy endpoints name the endpoint, not the cluster or instance.
+            "custom": (f"analytics.cluster-custom-{suffix}", {"cloud.region": "eu-west-1"}),
+            "proxy": (f"orders.proxy-{suffix}", {"cloud.region": "eu-west-1"}),
+            "password": (f"orders-1.{suffix}", {}),
+        }
+        configured = {"cloud.region": "eu-north-1", "aws.rds.db_instance_identifier": "configured", "cloud.account.id": "123456789012"}
+        targets = [dict(target(name, auth=None if name == "password" else iam), host=host) for name, (host, _) in cases.items()]
+        targets.append(dict(target("configured", auth=iam, resourceAttributes=configured), host=f"orders-1.{suffix}"))
+        settings = values(*targets)
+        settings["presets"]["dbMonitoring"]["mysql"] = [dict(target("mysql", auth=iam), host=f"orders-1.{suffix}",
+                                                             sqlAuth={"username": "catalog", "password": "p"})]
+        processors = render(settings)["processors"]
+        keys = {"cloud.region", "cloud.account.id", "aws.rds.db_instance_identifier", "aws.rds.db_cluster_identifier"}
+        expected = {name: attributes for name, (_, attributes) in cases.items()}
+        expected |= {"configured": configured, "mysql": cases["instance"][1]}
+        for name, attributes in expected.items():
+            with self.subTest(target=name):
+                engine = "mysql" if name == "mysql" else "postgresql"
+                processor = processors[f"resource/db_monitoring_{engine}_{name}"]
+                actual = {entry["key"]: entry["value"] for entry in processor["attributes"] if entry["key"] in keys}
+                self.assertEqual(actual, attributes)
+
     def test_aws_catalog_lookup_only_runs_with_iam_auth(self):
         iam = target("iam", auth={"aws_iam": {"region": "us-east-1"}})
         iam["host"] = "inventory.cluster-abcdefghijkl.eu-west-1.rds.amazonaws.com"
@@ -407,7 +537,7 @@ class DbMonitoringTests(unittest.TestCase):
         ]:
             receiver_id = PREFIX + item["name"]
             receivers = [receiver for name, receiver in config["receivers"].items() if f"/{receiver_id}_" in name]
-            self.assertEqual(len(receivers), 8)
+            self.assertEqual(len(receivers), 10)
             for receiver in receivers:
                 self.assertEqual({key: receiver[key] for key in ["username", "password", "db_auth"] if key in receiver}, expected)
             conditions = config["processors"][f"filter/{receiver_id}_own_queries"]["logs"]["log_record"]
@@ -474,7 +604,7 @@ class DbMonitoringTests(unittest.TestCase):
         cluster = "/aws/rds/cluster/billing/postgresql"
         inventory = target(
             "inventory", auth={"aws_iam": {"region": "us-east-1"}}, metrics={"enabled": False},
-            querySamples={"enabled": False}, topQueries={"enabled": False},
+            querySamples={"enabled": False}, topQueries={"enabled": False}, queryPlans={"enabled": False},
             catalog={"enabled": False}, activitySnapshots={"enabled": False},
             rdsLogs={"enabled": True},
         )

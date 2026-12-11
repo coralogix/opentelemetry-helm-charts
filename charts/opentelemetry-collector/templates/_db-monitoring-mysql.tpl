@@ -48,9 +48,10 @@
 {{- end }}
 {{- $awsIAM := hasKey $target.auth "aws_iam" }}
 {{- $endpoint := trimSuffix "." (lower $target.host) }}
+{{- $lookup := include "opentelemetry-collector.dbMonitoringAwsEndpoint" (dict "awsIAM" $awsIAM "endpoint" $endpoint) | fromYaml }}
 {{- $resourceAttributes := deepCopy ($target.resourceAttributes | default dict) }}
 {{- if or $awsIAM (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
-{{- $resourceAttributes = mustMergeOverwrite (dict "cloud.provider" "aws" "cloud.platform" "aws_rds") $resourceAttributes }}
+{{- $resourceAttributes = mustMergeOverwrite (include "opentelemetry-collector.dbMonitoringAwsResource" $lookup | fromYaml) $resourceAttributes }}
 {{- end }}
 {{- $identity := printf "resource/%s" $id }}
 {{- $attributes := mustMergeOverwrite $resourceAttributes (dict
@@ -141,7 +142,6 @@
 {{- end }}
 {{- end }}
 {{- if $catalogEnabled }}
-{{- $lookup := include "opentelemetry-collector.dbMonitoringAwsCatalogLookup" (dict "awsIAM" $awsIAM "endpoint" $endpoint) | fromYaml }}
 {{- $receivers := list }}
 {{- $statements := list }}
 {{- range $kind, $event := dict "details" "db.instance" "schema" "db.schema" }}

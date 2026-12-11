@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.144.0
+    helm.sh/chart: opentelemetry-collector-0.144.1
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.166.0"
@@ -191,14 +191,28 @@ data:
             - db.query.text
             enabled: true
         summary: silent
+      redaction/db_monitoring_plans:
+        allow_all_keys: true
+        db_sanitizer:
+          sql:
+            attributes:
+            - db.query.text
+            enabled: true
+        summary: silent
       resource/db_monitoring_postgresql_inventory:
         attributes:
+        - action: upsert
+          key: aws.rds.db_instance_identifier
+          value: inventory
         - action: upsert
           key: cloud.platform
           value: aws_rds
         - action: upsert
           key: cloud.provider
           value: aws
+        - action: upsert
+          key: cloud.region
+          value: us-east-1
         - action: upsert
           key: cx.aws.rds.engine
           value: postgres
@@ -336,6 +350,28 @@ data:
           - set(attributes["db.schema.variants"], ParseJSON(attributes["schema_variants"]))
             where body == "db.schema"
           - delete_matching_keys(attributes, "^(datname|db_version|db_role|rds_instance_identifier|rds_region|rds_engine|db_start_time|max_connections|databases|extensions|replication_slots|settings|database_count|variant_count|schema_hash|schema_variants)$")
+      transform/db_monitoring_plans:
+        error_mode: ignore
+        log_statements:
+        - context: log
+          statements:
+          - replace_pattern(attributes["db.query.text"], "\\s*/\\*[\\s\\S]*?\\*/", "")
+            where attributes["db.query.text"] != nil
+          - set(attributes["db.query.text"], Concat([Substring(attributes["db.query.text"],
+            0, 4000), "... (cut at 4 KB)"], "")) where attributes["db.query.text"] !=
+            nil and Len(attributes["db.query.text"]) > 4000
+          - replace_pattern(attributes["postgresql.query_plan"], "'(?:[^'\"\\\\]|\\\\.|'')*'",
+            "'?'") where attributes["postgresql.query_plan"] != nil
+          - set(attributes["postgresql.query_plan"], Concat([Substring(attributes["postgresql.query_plan"],
+            0, 24000), "... (plan cut at 24 KB)"], "")) where attributes["postgresql.query_plan"]
+            != nil and Len(attributes["postgresql.query_plan"]) > 24000
+          - set(attributes["dbm.plan_body"], body)
+      transform/db_monitoring_plans_restore:
+        log_statements:
+        - context: log
+          statements:
+          - set(body, attributes["dbm.plan_body"])
+          - delete_key(attributes, "dbm.plan_body")
       transform/db_monitoring_postgresql:
         error_mode: ignore
         log_statements:
@@ -608,7 +644,7 @@ data:
           insecure_skip_verify: false
         top_query_collection:
           collection_interval: 60s
-          max_explain_each_interval: 10
+          max_explain_each_interval: 0
           max_rows_per_query: 200
           top_n_query: 200
         transport: tcp
@@ -681,7 +717,7 @@ data:
           insecure_skip_verify: false
         top_query_collection:
           collection_interval: 60s
-          max_explain_each_interval: 10
+          max_explain_each_interval: 0
           max_rows_per_query: 200
           top_n_query: 200
         transport: tcp
@@ -917,6 +953,67 @@ data:
             FROM pg_stat_activity
             WHERE backend_type = 'client backend'
             GROUP BY 1, 2, 3
+        username: inventory_monitor
+      sql_query/db_monitoring_postgresql_inventory_plans_inventory:
+        additional_params:
+          sslmode: verify-full
+          sslrootcert: /etc/rds-certs/global-bundle.pem
+        collection_interval: 5m
+        database: inventory
+        db_auth: aws_iam_db_auth/us-east-1
+        driver: postgres
+        host: inventory.abcdefghijkl.us-east-1.rds.amazonaws.com
+        initial_delay: 2m
+        port: 5432
+        queries:
+        - logs:
+          - attribute_columns:
+            - event.name
+            - db.plan.source
+            - db.namespace
+            - postgresql.queryid
+            - db.query.text
+            - postgresql.query_plan
+            body_column: body
+          sql: |
+            SELECT 'db.server.query_plan' AS "event.name", 'statements' AS "db.plan.source", current_database() AS "db.namespace",
+                   p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan' AS body
+            FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_top(10)' END AS sql
+                  FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
+                  WHERE n.nspname = 'otel' AND f.proname = 'explain_top' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
+                 XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
+                          COLUMNS queryid text PATH 'queryid', query text PATH 'query', plan text PATH 'plan') AS p
+        username: inventory_monitor
+      sql_query/db_monitoring_postgresql_inventory_running_plans_inventory:
+        additional_params:
+          sslmode: verify-full
+          sslrootcert: /etc/rds-certs/global-bundle.pem
+        collection_interval: 15s
+        database: inventory
+        db_auth: aws_iam_db_auth/us-east-1
+        driver: postgres
+        host: inventory.abcdefghijkl.us-east-1.rds.amazonaws.com
+        port: 5432
+        queries:
+        - logs:
+          - attribute_columns:
+            - event.name
+            - db.plan.source
+            - db.namespace
+            - postgresql.queryid
+            - db.query.text
+            - postgresql.query_plan
+            body_column: body
+          sql: |
+            SELECT 'db.server.query_plan' AS "event.name", 'activity' AS "db.plan.source", current_database() AS "db.namespace",
+                   p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan of a running query' AS body
+            FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_running(10)' END AS sql
+                  FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
+                  WHERE n.nspname = 'otel' AND f.proname = 'explain_running' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
+                 XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
+                          COLUMNS queryid text PATH 'queryid', query text PATH 'query', plan text PATH 'plan') AS p
         username: inventory_monitor
       sql_query/db_monitoring_postgresql_inventory_schema_inventory:
         additional_params:
@@ -1237,6 +1334,124 @@ data:
             WHERE backend_type = 'client backend'
             GROUP BY 1, 2, 3
         username: otel
+      sql_query/db_monitoring_postgresql_orders_plans_billing:
+        additional_params:
+          sslmode: disable
+        collection_interval: 5m
+        database: billing
+        driver: postgres
+        host: orders-db.databases.svc.cluster.local
+        initial_delay: 2m
+        password: ${env:ORDERS_DB_PASSWORD}
+        port: 5432
+        queries:
+        - logs:
+          - attribute_columns:
+            - event.name
+            - db.plan.source
+            - db.namespace
+            - postgresql.queryid
+            - db.query.text
+            - postgresql.query_plan
+            body_column: body
+          sql: |
+            SELECT 'db.server.query_plan' AS "event.name", 'statements' AS "db.plan.source", current_database() AS "db.namespace",
+                   p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan' AS body
+            FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_top(10)' END AS sql
+                  FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
+                  WHERE n.nspname = 'otel' AND f.proname = 'explain_top' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
+                 XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
+                          COLUMNS queryid text PATH 'queryid', query text PATH 'query', plan text PATH 'plan') AS p
+        username: otel
+      sql_query/db_monitoring_postgresql_orders_plans_orders:
+        additional_params:
+          sslmode: disable
+        collection_interval: 5m
+        database: orders
+        driver: postgres
+        host: orders-db.databases.svc.cluster.local
+        initial_delay: 2m
+        password: ${env:ORDERS_DB_PASSWORD}
+        port: 5432
+        queries:
+        - logs:
+          - attribute_columns:
+            - event.name
+            - db.plan.source
+            - db.namespace
+            - postgresql.queryid
+            - db.query.text
+            - postgresql.query_plan
+            body_column: body
+          sql: |
+            SELECT 'db.server.query_plan' AS "event.name", 'statements' AS "db.plan.source", current_database() AS "db.namespace",
+                   p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan' AS body
+            FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_top(10)' END AS sql
+                  FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
+                  WHERE n.nspname = 'otel' AND f.proname = 'explain_top' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
+                 XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
+                          COLUMNS queryid text PATH 'queryid', query text PATH 'query', plan text PATH 'plan') AS p
+        username: otel
+      sql_query/db_monitoring_postgresql_orders_running_plans_billing:
+        additional_params:
+          sslmode: disable
+        collection_interval: 15s
+        database: billing
+        driver: postgres
+        host: orders-db.databases.svc.cluster.local
+        password: ${env:ORDERS_DB_PASSWORD}
+        port: 5432
+        queries:
+        - logs:
+          - attribute_columns:
+            - event.name
+            - db.plan.source
+            - db.namespace
+            - postgresql.queryid
+            - db.query.text
+            - postgresql.query_plan
+            body_column: body
+          sql: |
+            SELECT 'db.server.query_plan' AS "event.name", 'activity' AS "db.plan.source", current_database() AS "db.namespace",
+                   p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan of a running query' AS body
+            FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_running(10)' END AS sql
+                  FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
+                  WHERE n.nspname = 'otel' AND f.proname = 'explain_running' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
+                 XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
+                          COLUMNS queryid text PATH 'queryid', query text PATH 'query', plan text PATH 'plan') AS p
+        username: otel
+      sql_query/db_monitoring_postgresql_orders_running_plans_orders:
+        additional_params:
+          sslmode: disable
+        collection_interval: 15s
+        database: orders
+        driver: postgres
+        host: orders-db.databases.svc.cluster.local
+        password: ${env:ORDERS_DB_PASSWORD}
+        port: 5432
+        queries:
+        - logs:
+          - attribute_columns:
+            - event.name
+            - db.plan.source
+            - db.namespace
+            - postgresql.queryid
+            - db.query.text
+            - postgresql.query_plan
+            body_column: body
+          sql: |
+            SELECT 'db.server.query_plan' AS "event.name", 'activity' AS "db.plan.source", current_database() AS "db.namespace",
+                   p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan of a running query' AS body
+            FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_running(10)' END AS sql
+                  FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
+                  WHERE n.nspname = 'otel' AND f.proname = 'explain_running' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
+                 XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
+                          COLUMNS queryid text PATH 'queryid', query text PATH 'query', plan text PATH 'plan') AS p
+        username: otel
       sql_query/db_monitoring_postgresql_orders_schema_billing:
         additional_params:
           sslmode: disable
@@ -1459,6 +1674,20 @@ data:
           receivers:
           - sql_query/db_monitoring_postgresql_inventory_details
           - sql_query/db_monitoring_postgresql_inventory_schema_inventory
+        logs/db_monitoring_postgresql_inventory_plans:
+          exporters:
+          - coralogix/coralogix_db_monitoring_queries
+          processors:
+          - memory_limiter
+          - filter/db_monitoring_postgresql_inventory_own_queries
+          - resource/db_monitoring_postgresql_inventory
+          - transform/db_monitoring_postgresql
+          - transform/db_monitoring_plans
+          - redaction/db_monitoring_plans
+          - transform/db_monitoring_plans_restore
+          receivers:
+          - sql_query/db_monitoring_postgresql_inventory_plans_inventory
+          - sql_query/db_monitoring_postgresql_inventory_running_plans_inventory
         logs/db_monitoring_postgresql_inventory_queries:
           exporters:
           - coralogix/coralogix_db_monitoring_queries
@@ -1506,6 +1735,22 @@ data:
           - sql_query/db_monitoring_postgresql_orders_details
           - sql_query/db_monitoring_postgresql_orders_schema_orders
           - sql_query/db_monitoring_postgresql_orders_schema_billing
+        logs/db_monitoring_postgresql_orders_plans:
+          exporters:
+          - coralogix/coralogix_db_monitoring_queries
+          processors:
+          - memory_limiter
+          - filter/db_monitoring_postgresql_orders_own_queries
+          - resource/db_monitoring_postgresql_orders
+          - transform/db_monitoring_postgresql
+          - transform/db_monitoring_plans
+          - redaction/db_monitoring_plans
+          - transform/db_monitoring_plans_restore
+          receivers:
+          - sql_query/db_monitoring_postgresql_orders_plans_orders
+          - sql_query/db_monitoring_postgresql_orders_running_plans_orders
+          - sql_query/db_monitoring_postgresql_orders_plans_billing
+          - sql_query/db_monitoring_postgresql_orders_running_plans_billing
         logs/db_monitoring_postgresql_orders_queries:
           exporters:
           - coralogix/coralogix_db_monitoring_queries

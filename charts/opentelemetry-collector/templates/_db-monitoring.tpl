@@ -14,6 +14,7 @@
     "querySamples" (dict "enabled" true)
     "activitySnapshots" (dict "enabled" true)
     "topQueries" (dict "enabled" true)
+    "queryPlans" (dict "enabled" true)
     "catalog" (dict "enabled" true)
     "rdsLogs" (dict "enabled" false)
 }}
@@ -23,15 +24,16 @@
 {{- end }}
 {{- $_ := set $names $target.name true }}
 {{- $target = mustMergeOverwrite (deepCopy $defaults) (deepCopy $target) }}
-{{- $queryLogs := or $target.querySamples.enabled $target.activitySnapshots.enabled $target.topQueries.enabled $target.rdsLogs.enabled }}
+{{- $queryLogs := or $target.querySamples.enabled $target.activitySnapshots.enabled $target.topQueries.enabled $target.queryPlans.enabled $target.rdsLogs.enabled }}
 {{- if not (or $target.metrics.enabled $queryLogs $target.catalog.enabled) }}
 {{- continue }}
 {{- end }}
 {{- $resourceAttributes := $target.resourceAttributes | default dict }}
 {{- $endpoint := trimSuffix "." (lower $target.host) }}
+{{- $lookup := include "opentelemetry-collector.dbMonitoringAwsEndpoint" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
 {{- $rds := or $target.rdsLogs.enabled (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
 {{- if $rds }}
-{{- $resourceAttributes = mustMergeOverwrite (dict "cloud.provider" "aws" "cloud.platform" "aws_rds") $resourceAttributes }}
+{{- $resourceAttributes = mustMergeOverwrite (include "opentelemetry-collector.dbMonitoringAwsResource" $lookup | fromYaml) $resourceAttributes }}
 {{- end }}
 {{- $intervals := dict }}
 {{- $interval := $target.collectionInterval | default "60s" }}
@@ -46,6 +48,10 @@
 {{- end }}
 {{- if $target.topQueries.enabled }}
 {{- $_ := set $intervals "topQueries" $postgresql.receivers.queries.top_query_collection.collection_interval }}
+{{- end }}
+{{- if $target.queryPlans.enabled }}
+{{- $_ := set $intervals "queryPlans" "5m" }}
+{{- $_ := set $intervals "runningQueryPlans" "15s" }}
 {{- end }}
 {{- if $target.catalog.enabled }}
 {{- $_ := set $intervals "details" "5m" }}
@@ -158,9 +164,6 @@
 {{- $queries := mustMergeOverwrite (deepCopy $postgresql.receivers.queries) $native ($options.topQueries | default $options.querySamples) (dict "events" $events) }}
 {{- if $target.topQueries.enabled }}
 {{- $_ := set $queries.top_query_collection "collection_interval" $options.topQueries.collection_interval }}
-{{- with $target.topQueries.planCacheTTL }}
-{{- $_ := set $queries.top_query_collection "query_plan_cache_ttl" . }}
-{{- end }}
 {{- end }}
 {{- $_ := set $generated.receivers $receiver $queries }}
 {{- if $separateSamples }}
@@ -184,10 +187,28 @@
 {{- $redact := "redaction/db_monitoring_activity" }}
 {{- $clean := "transform/db_monitoring_activity_clean" }}
 {{- $_ := set $generated.processors $prepare $postgresql.processors.activity }}
-{{- $_ := set $generated.processors $redact $postgresql.processors.redactActivity }}
+{{- $_ := set $generated.processors $redact $postgresql.processors.redactQueryText }}
 {{- $_ := set $generated.processors $clean $postgresql.processors.cleanActivity }}
 {{- $processors := concat (list "memory_limiter") $queryProcessors (list $prepare $redact $clean $semconv) }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_activity" $id) (dict "receivers" (list $receiver) "processors" $processors "exporters" $exporters) }}
+{{- end }}
+{{- if $target.queryPlans.enabled }}
+{{- $receivers := list }}
+{{- range $database := $databases }}
+{{- $plans := printf "sql_query/%s_plans_%s" $id $database }}
+{{- $_ := set $generated.receivers $plans (mustMergeOverwrite (deepCopy $postgresql.receivers.plans) $sql $options.queryPlans (dict "database" $database)) }}
+{{- $running := printf "sql_query/%s_running_plans_%s" $id $database }}
+{{- $_ := set $generated.receivers $running (mustMergeOverwrite (deepCopy $postgresql.receivers.runningPlans) $sql $options.runningQueryPlans (dict "database" $database)) }}
+{{- $receivers = concat $receivers (list $plans $running) }}
+{{- end }}
+{{- $prepare := "transform/db_monitoring_plans" }}
+{{- $redact := "redaction/db_monitoring_plans" }}
+{{- $restore := "transform/db_monitoring_plans_restore" }}
+{{- $_ := set $generated.processors $prepare $postgresql.processors.plans }}
+{{- $_ := set $generated.processors $redact $postgresql.processors.redactQueryText }}
+{{- $_ := set $generated.processors $restore $postgresql.processors.restorePlans }}
+{{- $processors := concat (list "memory_limiter") $queryProcessors (list $semconv $prepare $redact $restore) }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_plans" $id) (dict "receivers" $receivers "processors" $processors "exporters" $exporters) }}
 {{- end }}
 {{- if $target.rdsLogs.enabled }}
 {{- $receiver := printf "aws_cloudwatch/%s_rds_logs" $id }}
@@ -214,7 +235,6 @@
 {{- $details := printf "sql_query/%s_details" $id }}
 {{- $detailsConfig := deepCopy $postgresql.receivers.details }}
 {{- $query := first $detailsConfig.queries }}
-{{- $lookup := include "opentelemetry-collector.dbMonitoringAwsCatalogLookup" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
 {{- $queryContext := merge (dict "Template" $root.Template "awsIdentity" $postgresql.awsIdentity) $lookup }}
 {{- $_ := set $query "sql" (tpl $query.sql $queryContext | trimPrefix "\n") }}
 {{- $_ := set $generated.receivers $details (mustMergeOverwrite $detailsConfig $sql $options.details) }}
@@ -276,17 +296,35 @@
 {{- $result | toYaml }}
 {{- end }}
 
-{{- define "opentelemetry-collector.dbMonitoringAwsCatalogLookup" -}}
-{{- $lookup := dict "awsIAM" .awsIAM "endpointInstance" "" "endpointRegion" "" }}
+{{- /* Parse an RDS endpoint of an IAM target: region, and the instance or cluster ID its first label names. */}}
+{{- define "opentelemetry-collector.dbMonitoringAwsEndpoint" -}}
+{{- $lookup := dict "awsIAM" .awsIAM "endpointInstance" "" "endpointCluster" "" "endpointRegion" "" }}
 {{- if and .awsIAM (regexMatch `^[a-z0-9-]+\.[a-z0-9-]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` .endpoint) }}
 {{- $labels := splitList "." .endpoint }}
 {{- $_ := set $lookup "endpointRegion" (index $labels 2) }}
 {{- /* Cluster and proxy endpoints have a type prefix in the second label. */}}
 {{- if regexMatch `^[a-z0-9]+$` (index $labels 1) }}
 {{- $_ := set $lookup "endpointInstance" (index $labels 0) }}
+{{- else if regexMatch `^cluster-(ro-)?[a-z0-9]+$` (index $labels 1) }}
+{{- $_ := set $lookup "endpointCluster" (index $labels 0) }}
 {{- end }}
 {{- end }}
 {{- $lookup | toYaml }}
+{{- end }}
+
+{{- /* Default AWS resource attributes of an RDS target; the target's resourceAttributes override them. */}}
+{{- define "opentelemetry-collector.dbMonitoringAwsResource" -}}
+cloud.provider: aws
+cloud.platform: aws_rds
+{{- with .endpointRegion }}
+cloud.region: {{ . | quote }}
+{{- end }}
+{{- with .endpointInstance }}
+aws.rds.db_instance_identifier: {{ . | quote }}
+{{- end }}
+{{- with .endpointCluster }}
+aws.rds.db_cluster_identifier: {{ . | quote }}
+{{- end }}
 {{- end }}
 
 {{- define "opentelemetry-collector.dbMonitoringExporters" -}}
