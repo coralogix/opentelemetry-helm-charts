@@ -469,6 +469,35 @@ class DbMonitoringTests(unittest.TestCase):
                 attributes = {entry["key"]: entry["value"] for entry in processor["attributes"] if entry["key"] in keys}
                 self.assertEqual(attributes, expected)
 
+    def test_iam_targets_derive_aws_identity_from_the_rds_endpoint(self):
+        iam = {"aws_iam": {"region": "us-east-1"}}
+        suffix = "abcdefghijkl.eu-west-1.rds.amazonaws.com"
+        cases = {
+            "instance": (f"orders-1.{suffix}", {"cloud.region": "eu-west-1", "aws.rds.db_instance_identifier": "orders-1"}),
+            "writer": (f"orders.cluster-{suffix}", {"cloud.region": "eu-west-1", "aws.rds.db_cluster_identifier": "orders"}),
+            "reader": (f"orders.cluster-ro-{suffix}", {"cloud.region": "eu-west-1", "aws.rds.db_cluster_identifier": "orders"}),
+            # Custom and proxy endpoints name the endpoint, not the cluster or instance.
+            "custom": (f"analytics.cluster-custom-{suffix}", {"cloud.region": "eu-west-1"}),
+            "proxy": (f"orders.proxy-{suffix}", {"cloud.region": "eu-west-1"}),
+            "password": (f"orders-1.{suffix}", {}),
+        }
+        configured = {"cloud.region": "eu-north-1", "aws.rds.db_instance_identifier": "configured", "cloud.account.id": "123456789012"}
+        targets = [dict(target(name, auth=None if name == "password" else iam), host=host) for name, (host, _) in cases.items()]
+        targets.append(dict(target("configured", auth=iam, resourceAttributes=configured), host=f"orders-1.{suffix}"))
+        settings = values(*targets)
+        settings["presets"]["dbMonitoring"]["mysql"] = [dict(target("mysql", auth=iam), host=f"orders-1.{suffix}",
+                                                             sqlAuth={"username": "catalog", "password": "p"})]
+        processors = render(settings)["processors"]
+        keys = {"cloud.region", "cloud.account.id", "aws.rds.db_instance_identifier", "aws.rds.db_cluster_identifier"}
+        expected = {name: attributes for name, (_, attributes) in cases.items()}
+        expected |= {"configured": configured, "mysql": cases["instance"][1]}
+        for name, attributes in expected.items():
+            with self.subTest(target=name):
+                engine = "mysql" if name == "mysql" else "postgresql"
+                processor = processors[f"resource/db_monitoring_{engine}_{name}"]
+                actual = {entry["key"]: entry["value"] for entry in processor["attributes"] if entry["key"] in keys}
+                self.assertEqual(actual, attributes)
+
     def test_aws_catalog_lookup_only_runs_with_iam_auth(self):
         iam = target("iam", auth={"aws_iam": {"region": "us-east-1"}})
         iam["host"] = "inventory.cluster-abcdefghijkl.eu-west-1.rds.amazonaws.com"

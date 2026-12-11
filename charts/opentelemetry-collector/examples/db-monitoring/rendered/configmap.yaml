@@ -202,11 +202,17 @@ data:
       resource/db_monitoring_postgresql_inventory:
         attributes:
         - action: upsert
+          key: aws.rds.db_instance_identifier
+          value: inventory
+        - action: upsert
           key: cloud.platform
           value: aws_rds
         - action: upsert
           key: cloud.provider
           value: aws
+        - action: upsert
+          key: cloud.region
+          value: us-east-1
         - action: upsert
           key: cx.aws.rds.engine
           value: postgres

@@ -223,6 +223,10 @@ Use the RDS endpoint and TLS. Configure the collector workload's IAM identity fo
 The preset defaults `cloud.provider` to `aws` and `cloud.platform` to `aws_rds`
 for detected RDS or Aurora PostgreSQL targets.
 Supply the database's `cloud.account.id` through `resourceAttributes`.
+For `auth.aws_iam` targets with an RDS endpoint, all of the target's telemetry also gets
+`cloud.region` from the endpoint, plus `aws.rds.db_instance_identifier` from an instance
+endpoint or `aws.rds.db_cluster_identifier` from a cluster writer or reader endpoint.
+Proxy and custom endpoints give only the region. `resourceAttributes` override these values.
 
 For `auth.aws_iam` targets, the catalog derives the following values.
 
@@ -348,6 +352,10 @@ for `AWSAuthenticationPlugin`, and give the Collector's AWS identity
 The preset defaults `cloud.provider` to `aws` and `cloud.platform` to
 `aws_rds` for detected RDS or Aurora targets. Supply `cloud.account.id`
 through `resourceAttributes`.
+For `auth.aws_iam` targets with an RDS endpoint, all of the target's telemetry also gets
+`cloud.region` from the endpoint, plus `aws.rds.db_instance_identifier` from an instance
+endpoint or `aws.rds.db_cluster_identifier` from a cluster writer or reader endpoint.
+Proxy and custom endpoints give only the region. `resourceAttributes` override these values.
 
 For `auth.aws_iam` targets, the `db.instance` record uses
 `aurora_server_id` for `aws.rds.db_instance_identifier` when available.

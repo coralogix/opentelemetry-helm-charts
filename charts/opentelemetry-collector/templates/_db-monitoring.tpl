@@ -30,9 +30,10 @@
 {{- end }}
 {{- $resourceAttributes := $target.resourceAttributes | default dict }}
 {{- $endpoint := trimSuffix "." (lower $target.host) }}
+{{- $lookup := include "opentelemetry-collector.dbMonitoringAwsEndpoint" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
 {{- $rds := or $target.rdsLogs.enabled (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
 {{- if $rds }}
-{{- $resourceAttributes = mustMergeOverwrite (dict "cloud.provider" "aws" "cloud.platform" "aws_rds") $resourceAttributes }}
+{{- $resourceAttributes = mustMergeOverwrite (include "opentelemetry-collector.dbMonitoringAwsResource" $lookup | fromYaml) $resourceAttributes }}
 {{- end }}
 {{- $intervals := dict }}
 {{- $interval := $target.collectionInterval | default "60s" }}
@@ -234,7 +235,6 @@
 {{- $details := printf "sql_query/%s_details" $id }}
 {{- $detailsConfig := deepCopy $postgresql.receivers.details }}
 {{- $query := first $detailsConfig.queries }}
-{{- $lookup := include "opentelemetry-collector.dbMonitoringAwsCatalogLookup" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
 {{- $queryContext := merge (dict "Template" $root.Template "awsIdentity" $postgresql.awsIdentity) $lookup }}
 {{- $_ := set $query "sql" (tpl $query.sql $queryContext | trimPrefix "\n") }}
 {{- $_ := set $generated.receivers $details (mustMergeOverwrite $detailsConfig $sql $options.details) }}
@@ -296,17 +296,35 @@
 {{- $result | toYaml }}
 {{- end }}
 
-{{- define "opentelemetry-collector.dbMonitoringAwsCatalogLookup" -}}
-{{- $lookup := dict "awsIAM" .awsIAM "endpointInstance" "" "endpointRegion" "" }}
+{{- /* Parse an RDS endpoint of an IAM target: region, and the instance or cluster ID its first label names. */}}
+{{- define "opentelemetry-collector.dbMonitoringAwsEndpoint" -}}
+{{- $lookup := dict "awsIAM" .awsIAM "endpointInstance" "" "endpointCluster" "" "endpointRegion" "" }}
 {{- if and .awsIAM (regexMatch `^[a-z0-9-]+\.[a-z0-9-]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` .endpoint) }}
 {{- $labels := splitList "." .endpoint }}
 {{- $_ := set $lookup "endpointRegion" (index $labels 2) }}
 {{- /* Cluster and proxy endpoints have a type prefix in the second label. */}}
 {{- if regexMatch `^[a-z0-9]+$` (index $labels 1) }}
 {{- $_ := set $lookup "endpointInstance" (index $labels 0) }}
+{{- else if regexMatch `^cluster-(ro-)?[a-z0-9]+$` (index $labels 1) }}
+{{- $_ := set $lookup "endpointCluster" (index $labels 0) }}
 {{- end }}
 {{- end }}
 {{- $lookup | toYaml }}
+{{- end }}
+
+{{- /* Default AWS resource attributes of an RDS target; the target's resourceAttributes override them. */}}
+{{- define "opentelemetry-collector.dbMonitoringAwsResource" -}}
+cloud.provider: aws
+cloud.platform: aws_rds
+{{- with .endpointRegion }}
+cloud.region: {{ . | quote }}
+{{- end }}
+{{- with .endpointInstance }}
+aws.rds.db_instance_identifier: {{ . | quote }}
+{{- end }}
+{{- with .endpointCluster }}
+aws.rds.db_cluster_identifier: {{ . | quote }}
+{{- end }}
 {{- end }}
 
 {{- define "opentelemetry-collector.dbMonitoringExporters" -}}
