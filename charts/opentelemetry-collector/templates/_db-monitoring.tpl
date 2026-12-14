@@ -14,7 +14,7 @@
     "querySamples" (dict "enabled" true)
     "activitySnapshots" (dict "enabled" true)
     "topQueries" (dict "enabled" true)
-    "queryPlans" (dict "enabled" true)
+    "queryPlans" (dict "enabled" true "topFunction" "otel.explain_top" "runningFunction" "otel.explain_running")
     "catalog" (dict "enabled" true)
     "rdsLogs" (dict "enabled" false)
 }}
@@ -206,12 +206,23 @@
 {{- end }}
 {{- if $target.queryPlans.enabled }}
 {{- $receivers := list }}
+{{- /* The schema allows only lowercase schema.function names, so they are safe inside the SQL quotes. */}}
+{{- $top := splitList "." $target.queryPlans.topFunction }}
+{{- $running := splitList "." $target.queryPlans.runningFunction }}
+{{- $topCall := dict "Template" $root.Template "schema" (first $top) "function" (last $top) }}
+{{- $runningCall := dict "Template" $root.Template "schema" (first $running) "function" (last $running) }}
 {{- range $database := $databases }}
 {{- $plans := printf "sql_query/%s_plans_%s" $id $database }}
-{{- $_ := set $generated.receivers $plans (mustMergeOverwrite (deepCopy $postgresql.receivers.plans) $sql $options.queryPlans (dict "database" $database)) }}
-{{- $running := printf "sql_query/%s_running_plans_%s" $id $database }}
-{{- $_ := set $generated.receivers $running (mustMergeOverwrite (deepCopy $postgresql.receivers.runningPlans) $sql $options.runningQueryPlans (dict "database" $database)) }}
-{{- $receivers = concat $receivers (list $plans $running) }}
+{{- $receiver := mustMergeOverwrite (deepCopy $postgresql.receivers.plans) $sql $options.queryPlans (dict "database" $database) }}
+{{- $query := first $receiver.queries }}
+{{- $_ := set $query "sql" (tpl $query.sql $topCall) }}
+{{- $_ := set $generated.receivers $plans $receiver }}
+{{- $runningPlans := printf "sql_query/%s_running_plans_%s" $id $database }}
+{{- $receiver = mustMergeOverwrite (deepCopy $postgresql.receivers.runningPlans) $sql $options.runningQueryPlans (dict "database" $database) }}
+{{- $query = first $receiver.queries }}
+{{- $_ := set $query "sql" (tpl $query.sql $runningCall) }}
+{{- $_ := set $generated.receivers $runningPlans $receiver }}
+{{- $receivers = concat $receivers (list $plans $runningPlans) }}
 {{- end }}
 {{- $prepare := "transform/db_monitoring_plans" }}
 {{- $redact := "redaction/db_monitoring_plans" }}

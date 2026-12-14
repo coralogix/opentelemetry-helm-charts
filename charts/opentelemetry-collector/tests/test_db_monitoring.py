@@ -334,43 +334,62 @@ class DbMonitoringTests(unittest.TestCase):
         for name in plans["receivers"]:
             receiver = receivers[name]
             self.assertEqual((receiver["host"], receiver["username"]), ("orders.example.com", "monitor"))
-            functions[(receiver["database"], receiver["collection_interval"])] = re.search(r"FROM (otel\.\w+\(10\))", receiver["queries"][0]["sql"])[1]
+            functions[(receiver["database"], receiver["collection_interval"])] = re.search(r'FROM ("\w+"\."\w+"\(10\))', receiver["queries"][0]["sql"])[1]
         self.assertEqual(functions, {
-            ("orders", "5m"): "otel.explain_top(10)", ("billing", "5m"): "otel.explain_top(10)",
-            ("orders", "15s"): "otel.explain_running(10)", ("billing", "15s"): "otel.explain_running(10)",
+            ("orders", "5m"): '"otel"."explain_top"(10)', ("billing", "5m"): '"otel"."explain_top"(10)',
+            ("orders", "15s"): '"otel"."explain_running"(10)', ("billing", "15s"): '"otel"."explain_running"(10)',
         })
         self.assertNotIn(f"logs/{PREFIX}orders_plans", render(values(target(queryPlans={"enabled": False})))["service"]["pipelines"])
 
+    def test_query_plans_call_the_configured_functions(self):
+        config = render(values(target(databases=["orders"], queryPlans={
+            "enabled": True, "topFunction": "dba.plan_top", "runningFunction": "dba.plan_running",
+        })))
+        for receiver, function in [("plans_orders", "plan_top"), ("running_plans_orders", "plan_running")]:
+            with self.subTest(receiver=receiver):
+                sql = config["receivers"][f"sql_query/{PREFIX}orders_{receiver}"]["queries"][0]["sql"]
+                self.assertIn(f'FROM "dba"."{function}"(10)', sql)
+                self.assertIn(f"WHERE n.nspname = 'dba' AND f.proname = '{function}'", sql)
+                self.assertNotIn("otel", sql)
+        for name in ["explain_top", "otel.explain.top", "Otel.explain_top", "otel.explain_top'; DROP TABLE x; --", 'otel."explain_top"']:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                render(values(target(queryPlans={"enabled": True, "topFunction": name})))
+
     @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
     def test_query_plans_skip_functions_the_login_cannot_run_and_keep_text_exact(self):
-        config = render(values(target(queryPlans={"enabled": True})))
-        receivers = flow(config, f"logs/{PREFIX}orders_plans")["receivers"]
-        queries = [config["receivers"][name]["queries"][0]["sql"] for name in receivers]
-        reader = "dbm_plans_" + uuid.uuid4().hex
-        rows = lambda: "".join(f"SELECT row_to_json(r) FROM ({query}) r;\n" for query in queries)
-        as_reader = lambda: f"SET ROLE {reader};\n{rows()}RESET ROLE;\n"
-        text = "SELECT 1 /* a\x01b ]]> & < \u00e9 */\r\n"
-        stub = "RETURNS TABLE(queryid bigint, query text, plan text) LANGUAGE sql AS $$ SELECT 42::bigint, %s, '[{\"Plan\": {}}]' $$" % (
-            "E'" + "".join(f"\\x{ord(c):02x}" if ord(c) < 32 else c for c in text) + "'")
-        script = (
-            f"BEGIN;\nCREATE ROLE {reader};\n"
-            + as_reader()  # no otel schema
-            + f"CREATE SCHEMA otel;\nCREATE FUNCTION otel.explain_top(n int) {stub};\nCREATE FUNCTION otel.explain_running(n int) {stub};\n"
-            + "REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA otel FROM PUBLIC;\n"
-            + as_reader()  # no USAGE on the schema
-            + f"GRANT USAGE ON SCHEMA otel TO {reader};\n"
-            + as_reader()  # no EXECUTE on the functions
-            + f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA otel TO {reader};\n"
-            + as_reader()
-            + "ROLLBACK;\n"
-        )
-        result = subprocess.run(["psql", os.environ["DB_MONITORING_TEST_DSN"], "-X", "-At", "-q", "-v", "ON_ERROR_STOP=1"],
-                                input=script, capture_output=True, text=True, check=True)
-        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()], [
-            {"event.name": "db.server.query_plan", "db.plan.source": source, "db.namespace": "postgres",
-             "postgresql.queryid": "42", "db.query.text": text, "postgresql.query_plan": '[{"Plan": {}}]', "body": body}
-            for source, body in [("statements", "estimated plan"), ("activity", "estimated plan of a running query")]
-        ])
+        # "user" is a reserved word, so the custom names also prove the call quotes them.
+        for schema, top, running in [("otel", "explain_top", "explain_running"), ("user", "plan_top", "plan_running")]:
+            with self.subTest(schema=schema):
+                config = render(values(target(queryPlans={
+                    "enabled": True, "topFunction": f"{schema}.{top}", "runningFunction": f"{schema}.{running}",
+                })))
+                receivers = flow(config, f"logs/{PREFIX}orders_plans")["receivers"]
+                queries = [config["receivers"][name]["queries"][0]["sql"] for name in receivers]
+                reader = "dbm_plans_" + uuid.uuid4().hex
+                rows = lambda: "".join(f"SELECT row_to_json(r) FROM ({query}) r;\n" for query in queries)
+                as_reader = lambda: f"SET ROLE {reader};\n{rows()}RESET ROLE;\n"
+                text = "SELECT 1 /* a\x01b ]]> & < \u00e9 */\r\n"
+                stub = "RETURNS TABLE(queryid bigint, query text, plan text) LANGUAGE sql AS $$ SELECT 42::bigint, %s, '[{\"Plan\": {}}]' $$" % (
+                    "E'" + "".join(f"\\x{ord(c):02x}" if ord(c) < 32 else c for c in text) + "'")
+                script = (
+                    f"BEGIN;\nCREATE ROLE {reader};\n"
+                    + as_reader()  # no schema
+                    + f'CREATE SCHEMA "{schema}";\nCREATE FUNCTION "{schema}".{top}(n int) {stub};\nCREATE FUNCTION "{schema}".{running}(n int) {stub};\n'
+                    + f'REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA "{schema}" FROM PUBLIC;\n'
+                    + as_reader()  # no USAGE on the schema
+                    + f'GRANT USAGE ON SCHEMA "{schema}" TO {reader};\n'
+                    + as_reader()  # no EXECUTE on the functions
+                    + f'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA "{schema}" TO {reader};\n'
+                    + as_reader()
+                    + "ROLLBACK;\n"
+                )
+                result = subprocess.run(["psql", os.environ["DB_MONITORING_TEST_DSN"], "-X", "-At", "-q", "-v", "ON_ERROR_STOP=1"],
+                                        input=script, capture_output=True, text=True, check=True)
+                self.assertEqual([json.loads(line) for line in result.stdout.splitlines()], [
+                    {"event.name": "db.server.query_plan", "db.plan.source": source, "db.namespace": "postgres",
+                     "postgresql.queryid": "42", "db.query.text": text, "postgresql.query_plan": '[{"Plan": {}}]', "body": body}
+                    for source, body in [("statements", "estimated plan"), ("activity", "estimated plan of a running query")]
+                ])
 
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
     def test_collector_shapes_query_plans_like_the_explain_functions_return_them(self):
