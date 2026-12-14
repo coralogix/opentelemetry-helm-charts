@@ -85,7 +85,7 @@
 {{- if and .Values.presets.dbMonitoring.enabled .Values.configMap.create }}
 {{- $config := include "opentelemetry-collector.deploymentConfig" . | fromYaml }}
 {{- $dbExporters := dict }}
-{{- $dbPipeline := "^(logs|metrics)/db_monitoring_postgresql_" }}
+{{- $dbPipeline := "^(logs|metrics)/db_monitoring_postgresql(_|$)" }}
 {{- range $name, $pipeline := $config.service.pipelines }}
 {{- if regexMatch $dbPipeline $name }}
 {{- range $pipeline.exporters }}

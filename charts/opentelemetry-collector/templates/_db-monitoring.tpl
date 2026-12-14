@@ -2,7 +2,7 @@
 {{- define "opentelemetry-collector.applyDbMonitoringConfig" -}}
 {{- $root := .root }}
 {{- $config := .config }}
-{{- $generated := dict "receivers" dict "processors" dict "exporters" dict "extensions" dict "service" (dict "pipelines" dict) }}
+{{- $generated := dict "receivers" dict "processors" dict "exporters" dict "connectors" dict "extensions" dict "service" (dict "pipelines" dict) }}
 {{- $names := dict }}
 {{- $postgresql := $root.Files.Get "config/db-monitoring/postgresql.yaml" | fromYaml }}
 {{- $defaults := dict
@@ -134,7 +134,10 @@
 {{- $receivers = append $receivers $tables }}
 {{- end }}
 {{- $base := required "dbMonitoring metrics requires config.service.pipelines.metrics" $config.service.pipelines.metrics }}
-{{- $_ := set $generated.service.pipelines (printf "metrics/%s" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity $semconv) "exporters" $base.exporters) }}
+{{- $forward := "forward/db_monitoring_postgresql_metrics" }}
+{{- $_ := set $generated.connectors $forward dict }}
+{{- $_ := set $generated.service.pipelines (printf "metrics/%s" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity) "exporters" (list $forward)) }}
+{{- $_ := set $generated.service.pipelines "metrics/db_monitoring_postgresql" (dict "receivers" (list $forward) "processors" (list $semconv) "exporters" $base.exporters) }}
 {{- end }}
 {{- if $queryLogs }}
 {{- $users := list $credentials.username "otel" "rdsadmin" "otel_catalog" }}
@@ -153,6 +156,7 @@
 {{- $queryProcessors = append $queryProcessors $filter }}
 {{- end }}
 {{- $queryProcessors = append $queryProcessors $identity }}
+{{- /* Per-target pipelines filter and tag; shared pipelines behind forward connectors run the rest once. */}}
 {{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "kind" "queries") | fromYamlArray }}
 {{- if or $target.querySamples.enabled $target.topQueries.enabled }}
 {{- $receiver := printf "postgresql/%s_queries" $id }}
@@ -172,8 +176,10 @@
 {{- $_ := set $generated.receivers $sampleReceiver (mustMergeOverwrite (deepCopy $postgresql.receivers.queries) $native $options.querySamples (dict "events" $sampleEvents)) }}
 {{- $receivers = append $receivers $sampleReceiver }}
 {{- end }}
-{{- $processors := concat (list "memory_limiter") $queryProcessors (list $semconv) }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_queries" $id) (dict "receivers" $receivers "processors" $processors "exporters" $exporters) }}
+{{- $forward := "forward/db_monitoring_postgresql_queries" }}
+{{- $_ := set $generated.connectors $forward dict }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_queries" $id) (dict "receivers" $receivers "processors" (concat (list "memory_limiter") $queryProcessors) "exporters" (list $forward)) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_queries" (dict "receivers" (list $forward) "processors" (list $semconv) "exporters" $exporters) }}
 {{- end }}
 {{- if $target.activitySnapshots.enabled }}
 {{- $receiver := printf "sql_query/%s_activity" $id }}
@@ -189,8 +195,10 @@
 {{- $_ := set $generated.processors $prepare $postgresql.processors.activity }}
 {{- $_ := set $generated.processors $redact $postgresql.processors.redactQueryText }}
 {{- $_ := set $generated.processors $clean $postgresql.processors.cleanActivity }}
-{{- $processors := concat (list "memory_limiter") $queryProcessors (list $prepare $redact $clean $semconv) }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_activity" $id) (dict "receivers" (list $receiver) "processors" $processors "exporters" $exporters) }}
+{{- $forward := "forward/db_monitoring_postgresql_activity" }}
+{{- $_ := set $generated.connectors $forward dict }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_activity" $id) (dict "receivers" (list $receiver) "processors" (concat (list "memory_limiter") $queryProcessors) "exporters" (list $forward)) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_activity" (dict "receivers" (list $forward) "processors" (list $prepare $redact $clean $semconv) "exporters" $exporters) }}
 {{- end }}
 {{- if $target.queryPlans.enabled }}
 {{- $receivers := list }}
@@ -207,8 +215,10 @@
 {{- $_ := set $generated.processors $prepare $postgresql.processors.plans }}
 {{- $_ := set $generated.processors $redact $postgresql.processors.redactQueryText }}
 {{- $_ := set $generated.processors $restore $postgresql.processors.restorePlans }}
-{{- $processors := concat (list "memory_limiter") $queryProcessors (list $semconv $prepare $redact $restore) }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_plans" $id) (dict "receivers" $receivers "processors" $processors "exporters" $exporters) }}
+{{- $forward := "forward/db_monitoring_postgresql_plans" }}
+{{- $_ := set $generated.connectors $forward dict }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_plans" $id) (dict "receivers" $receivers "processors" (concat (list "memory_limiter") $queryProcessors) "exporters" (list $forward)) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_plans" (dict "receivers" (list $forward) "processors" (list $semconv $prepare $redact $restore) "exporters" $exporters) }}
 {{- end }}
 {{- if $target.rdsLogs.enabled }}
 {{- $receiver := printf "aws_cloudwatch/%s_rds_logs" $id }}
@@ -254,7 +264,7 @@
 {{- $_ := set $generated.receivers $schema (mustMergeOverwrite (deepCopy $schemaDefaults) $sql $options.schema (dict "database" $database)) }}
 {{- $receivers = append $receivers $schema }}
 {{- $schemaInterval := dig $schema "collection_interval" $options.schema.collection_interval $receiverOverrides }}
-{{- $intervalStatements = append $intervalStatements (printf $setInterval (toJson $schemaInterval) (printf `body == "db.schema" and attributes["db.namespace"] == %s` (toJson $database))) }}
+{{- $intervalStatements = append $intervalStatements (printf $setInterval (toJson $schemaInterval) (printf `body == "db.schema" and attributes["datname"] == %s` (toJson $database))) }}
 {{- end }}
 {{- $catalog := "transform/db_monitoring_catalog" }}
 {{- $_ := set $generated.processors $catalog $postgresql.processors.catalog }}
@@ -267,10 +277,16 @@
 {{- $catalogProcessors = append $catalogProcessors $catalogIdentity }}
 {{- end }}
 {{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "kind" "catalog") | fromYamlArray }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (concat $catalogProcessors (list $catalog $catalogInterval)) "exporters" $exporters) }}
+{{- $forward := "forward/db_monitoring_postgresql_catalog" }}
+{{- $_ := set $generated.connectors $forward dict }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (append $catalogProcessors $catalogInterval) "exporters" (list $forward)) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_catalog" (dict "receivers" (list $forward) "processors" (list $catalog) "exporters" $exporters) }}
 {{- end }}
 {{- end }}
 {{- $iamExtensions := keys $generated.extensions | sortAlpha }}
+{{- if not $generated.connectors }}
+{{- $_ := unset $generated "connectors" }}
+{{- end }}
 {{- $databasePipelines := keys $generated.service.pipelines }}
 {{- $result := mustMergeOverwrite $generated $config }}
 {{- range $pipeline := $databasePipelines }}
