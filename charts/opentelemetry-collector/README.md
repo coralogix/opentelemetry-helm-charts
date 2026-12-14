@@ -244,7 +244,9 @@ Configure schedules under `receivers` on each target.
 | `receivers.details` | Instance settings snapshot | `5m` | `catalog.enabled` |
 | `receivers.schema` | Schema snapshot in each selected database | `5m` | `catalog.enabled` |
 
-- Each receiver accepts `collectionInterval`, `initialDelay`, and `timeout`.
+- Each receiver accepts `collectionInterval`, `initialDelay`, and `timeout`. The
+  [receivers example](examples/db-monitoring-receivers/values.yaml) sets all of them
+  for every PostgreSQL receiver.
 - The target's `collectionInterval` overrides the defaults for performance, health,
   tables, and native query samples. Per-receiver settings take precedence.
 - The instance snapshot starts after `30s`. Schema snapshots start after `3m` for
@@ -407,6 +409,8 @@ Schemas from different databases remain separate, even when their definitions ma
 
 Use `config` to override a generated receiver or pipeline. For example, the metrics
 receiver for target `orders` is `postgresql/db_monitoring_postgresql_orders_metrics`.
+The [receivers example](examples/db-monitoring-receivers/values.yaml) changes metric,
+query sample, and top query options of the native receivers this way.
 
 If you enable Fleet Management with Supervisor, set
 `presets.fleetManagement.supervisor.minimalCollectorConfig: false` to keep the DB preset

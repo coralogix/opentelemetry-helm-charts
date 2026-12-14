@@ -1,0 +1,130 @@
+# Every DB monitoring receiver with a custom schedule, plus config overrides for
+# the native receivers. Each receiver accepts collectionInterval, initialDelay
+# and timeout. Receivers you leave out keep their defaults.
+mode: deployment
+replicaCount: 1
+autoscaling:
+  enabled: false
+rollout:
+  strategy: Recreate
+service:
+  enabled: false
+ports:
+  otlp:
+    enabled: false
+  otlp-http:
+    enabled: false
+
+presets:
+  otlpReceiver:
+    enabled: false
+  coralogixExporter:
+    enabled: true
+    pipelines: [metrics, logs]
+    domain: coralogix.com
+    defaultApplicationName: db-monitoring
+  dbMonitoring:
+    enabled: true
+    postgresql:
+      - name: orders
+        host: orders-db.databases.svc.cluster.local
+        username: otel
+        auth:
+          password: ${env:ORDERS_DB_PASSWORD}
+        instanceId: production/databases/orders-db
+        databases: [orders, billing]
+        tls:
+          insecure: true
+        receivers:
+          # Native PostgreSQL metrics.
+          performance:
+            collectionInterval: 30s
+            initialDelay: 5s
+            timeout: 20s
+          # Connection counts and database health.
+          health:
+            collectionInterval: 30s
+            initialDelay: 5s
+            timeout: 20s
+          # Table metrics, one receiver per database.
+          tables:
+            collectionInterval: 10m
+            initialDelay: 1m
+            timeout: 1m
+          # Native query samples.
+          querySamples:
+            collectionInterval: 30s
+            initialDelay: 10s
+            timeout: 20s
+          # Session snapshots from pg_stat_activity.
+          activitySnapshots:
+            collectionInterval: 15s
+            initialDelay: 5s
+            timeout: 10s
+          # Top queries from pg_stat_statements.
+          topQueries:
+            collectionInterval: 2m
+            initialDelay: 30s
+            timeout: 1m
+          # Plans of the top statements, one receiver per database.
+          queryPlans:
+            collectionInterval: 15m
+            initialDelay: 5m
+            timeout: 2m
+          # Plans of running statements, one receiver per database.
+          runningQueryPlans:
+            collectionInterval: 30s
+            initialDelay: 1m
+            timeout: 20s
+          # Instance settings snapshot.
+          details:
+            collectionInterval: 1h
+            initialDelay: 1m
+            timeout: 1m
+          # Schema snapshot, one receiver per database.
+          schema:
+            collectionInterval: 1h
+            initialDelay: 10m
+            timeout: 5m
+
+config:
+  exporters:
+    debug: null
+    coralogix:
+      domain_settings:
+        headers:
+          cx-source-integration-type: infra-monitoring-db
+  receivers:
+    # Receiver options without a preset setting: override the generated receiver
+    # by name. These values win over the preset defaults. Query samples and top
+    # queries share one native receiver (_queries) when their schedules match.
+    # Here they differ, so samples get their own receiver (_samples).
+    postgresql/db_monitoring_postgresql_orders_metrics:
+      metrics:
+        postgresql.wal.delay:
+          enabled: false
+    postgresql/db_monitoring_postgresql_orders_samples:
+      query_sample_collection:
+        max_rows_per_query: 50
+    postgresql/db_monitoring_postgresql_orders_queries:
+      top_query_collection:
+        top_n_query: 100
+        max_rows_per_query: 100
+  service:
+    pipelines:
+      logs:
+        exporters: []
+      metrics:
+        exporters: []
+
+extraEnvs:
+  - name: CORALOGIX_PRIVATE_KEY
+    valueFrom:
+      secretKeyRef:
+        name: coralogix-keys
+        key: PRIVATE_KEY
+  - name: ORDERS_DB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: db-monitoring
+        key: orders-password
