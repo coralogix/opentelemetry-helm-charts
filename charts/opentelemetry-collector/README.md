@@ -264,7 +264,7 @@ instance. For PostgreSQL, `database` is the connected database, and `state` keep
 PostgreSQL values such as `idle in transaction`. The `pg_monitor` role lets the receiver
 read session states for all users.
 
-##### Estimated plans
+##### Plans
 
 The collector does not run EXPLAIN itself. It calls the `otel.explain_top` and
 `otel.explain_running` functions in each selected database (see step 2 of
