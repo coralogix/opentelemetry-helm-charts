@@ -270,9 +270,6 @@
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (concat $catalogProcessors (list $catalog $catalogInterval)) "exporters" $exporters) }}
 {{- end }}
 {{- end }}
-{{- if $root.Values.presets.dbMonitoring.mysql }}
-{{- $_ := include "opentelemetry-collector.addDbMonitoringMysql" (dict "root" $root "config" $config "generated" $generated) }}
-{{- end }}
 {{- $iamExtensions := keys $generated.extensions | sortAlpha }}
 {{- $databasePipelines := keys $generated.service.pipelines }}
 {{- $result := mustMergeOverwrite $generated $config }}
@@ -328,8 +325,7 @@ aws.rds.db_cluster_identifier: {{ . | quote }}
 {{- end }}
 
 {{- define "opentelemetry-collector.dbMonitoringExporters" -}}
-{{- $signal := ternary "metrics" "logs" (eq .kind "metrics") }}
-{{- $base := required (printf "dbMonitoring %s requires config.service.pipelines.%s" .kind $signal) (get .config.service.pipelines $signal) }}
+{{- $base := required (printf "dbMonitoring %s requires config.service.pipelines.logs" .kind) .config.service.pipelines.logs }}
 {{- $exporters := list }}
 {{- range $exporter := $base.exporters }}
 {{- if eq (first (splitList "/" $exporter)) "coralogix" }}
@@ -340,17 +336,7 @@ aws.rds.db_cluster_identifier: {{ . | quote }}
 {{- $settings = mustMergeOverwrite $settings (dict "application_name" "resource" "subsystem_name" "catalog" "logs" (dict "headers" (dict "x-coralogix-ingress" "metadata-as-otlp-logs/v1"))) }}
 {{- $_ := set $settings "application_name_attributes" list }}
 {{- else }}
-{{- $engine := $.engine | default "postgresql" }}
-{{- $subsystem := printf "%s-slow-queries" $engine }}
-{{- if $.engine }}
-{{- $name = printf "coralogix/%s_db_monitoring_%s_%s" (last (splitList "/" $exporter)) $engine $.kind }}
-{{- end }}
-{{- if eq $.kind "metrics" }}
-{{- $subsystem = $engine }}
-{{- else if eq $.kind "server_logs" }}
-{{- $subsystem = printf "%s-logs" $engine }}
-{{- end }}
-{{- $_ := set $settings "subsystem_name" $subsystem }}
+{{- $_ := set $settings "subsystem_name" "postgresql-slow-queries" }}
 {{- end }}
 {{- $_ := set $.generated $name $settings }}
 {{- $exporters = append $exporters $name }}

@@ -7,7 +7,6 @@ Here is a collection of common configurations for the OpenTelemetry collector.  
 - [Daemonset and deployment](daemonset-and-deployment)
 - [Log collection, including collector logs](daemonset-collector-logs)
 - [PostgreSQL database monitoring](db-monitoring)
-- [MySQL database monitoring](db-monitoring-mysql)
 - [Add component (hostmetrics)](daemonset-hostmetrics)
 - [Standalone Linux with journald receiver](standalone-journald)
 - [Daemonset Windows](daemonset-windows)

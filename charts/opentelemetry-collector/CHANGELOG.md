@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.144.3 / 2026-12-14
+
+- [Breaking] `presets.dbMonitoring`: remove MySQL support. `presets.dbMonitoring.mysql` is no longer accepted; only PostgreSQL targets are supported. The separate `presets.mysql` preset is unchanged.
+
 ### v0.144.2 / 2026-12-11
 
 - [Feat] Add opt-in `presets.clusterMetrics.containerStatusReason.enabled` to collect `k8s.container.status.reason`. It is disabled by default and emits nine reason series per container.

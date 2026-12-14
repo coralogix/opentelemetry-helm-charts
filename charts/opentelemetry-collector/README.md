@@ -94,12 +94,11 @@ The chart also provides several presets, detailed below, to help configure impor
 > [!WARNING]
 > Database monitoring is a beta feature. It may introduce breaking changes.
 
-Use `presets.dbMonitoring` to monitor PostgreSQL and MySQL targets. Each target creates its own
+Use `presets.dbMonitoring` to monitor PostgreSQL targets. Each target creates its own
 pipelines. Use one collector replica to avoid collecting the same database more than once.
 Once you enable the preset, each target collects metrics, query samples, top queries, estimated
-plans, and catalog snapshots by default. PostgreSQL targets also collect activity snapshots.
-Set `enabled: false` in a target's collection settings to turn that collection off. Server log
-collection is opt-in.
+plans, catalog snapshots, and activity snapshots by default.
+Set `enabled: false` in a target's collection settings to turn that collection off.
 For a dedicated DB collector, disable OTLP and autoscaling. Use `rollout.strategy: Recreate`
 to avoid overlapping collectors during upgrades. Upgrades will have a short collection gap.
 Helm fails to render when a DB monitoring exporter could tag other telemetry with the DB
@@ -408,99 +407,6 @@ Schemas from different databases remain separate, even when their definitions ma
 
 Use `config` to override a generated receiver or pipeline. For example, the metrics
 receiver for target `orders` is `postgresql/db_monitoring_postgresql_orders_metrics`.
-
-#### MySQL
-
-Add targets under `presets.dbMonitoring.mysql`. The preset targets MySQL 8.0 and
-8.4 with `performance_schema` enabled. Each target needs `name`, `host`,
-`username`, `auth`, and `instanceId`. The default port is `3306`.
-The [MySQL example](examples/db-monitoring-mysql/values.yaml) shows a
-self-hosted target and an RDS target.
-
-Set `auth.password` to use one login for all receivers. Set `auth.aws_iam.region`
-for native MySQL receivers on RDS. For any SQL collection with IAM, set
-`sqlAuth.username` and `sqlAuth.password`. The Collector's `sql_query` receiver
-requires a password for MySQL. You can also use `sqlAuth` with password
-authentication to give SQL collection its own login.
-
-TLS verifies the host and certificate by default. For a private CA or RDS CA,
-set `tls.ca_file` for the native receiver and add the CA to the Collector's
-system trust store for the SQL receiver. The example mounts the RDS CA and sets
-`SSL_CERT_FILE`. Before deploying the example, create the `rds-ca-bundle`
-ConfigMap in the Collector namespace with the CA bundle in its
-`global-bundle.pem` key. Set `tls.insecure: true` for a self-hosted database
-without TLS.
-For IAM, enable IAM authentication on the database, configure the MySQL user
-for `AWSAuthenticationPlugin`, and give the Collector's AWS identity
-`rds-db:connect`.
-
-The preset defaults `cloud.provider` to `aws` and `cloud.platform` to
-`aws_rds` for detected RDS or Aurora targets. Supply `cloud.account.id`
-through `resourceAttributes`.
-For `auth.aws_iam` targets with an RDS endpoint, all of the target's telemetry also gets
-`cloud.region` from the endpoint, plus `aws.rds.db_instance_identifier` from an instance
-endpoint or `aws.rds.db_cluster_identifier` from a cluster writer or reader endpoint.
-Proxy and custom endpoints give only the region. `resourceAttributes` override these values.
-
-For `auth.aws_iam` targets, the `db.instance` record uses
-`aurora_server_id` for `aws.rds.db_instance_identifier` when available.
-A direct RDS or Aurora endpoint supplies the fallback ID. A regional AWS
-endpoint supplies `cloud.region` on both `db.instance` and `db.schema`.
-The instance record sets `cx.aws.rds.engine` to `aurora-mysql` when it detects
-Aurora and to `mysql` for other recognized RDS endpoints. You can supply
-fallbacks for the instance ID, engine, and region through `resourceAttributes`.
-For these IAM targets, direct instance endpoints supply the ID that links
-`db.instance` and `db.schema`. Cluster, proxy, and custom endpoints use
-`instanceId` for that link, as do password-authenticated targets. Inventory also
-matches the AWS account and region. MySQL emits one schema snapshot per target
-covering the databases visible to the SQL login.
-
-| Receiver setting | Collection | Default interval | Enabled by |
-| --- | --- | --- | --- |
-| `receivers.performance` | Native MySQL metrics | `60s` | `metrics.enabled` (on by default) |
-| `receivers.health` | Connection counts, auto-increment usage, fragmentation, free space, binlog sizes | `60s` | `metrics.enabled` |
-| `receivers.tables` | InnoDB table analyze age | `5m` | `metrics.enabled` |
-| `receivers.querySamples` | Up to 20 native query samples | `60s` | `querySamples.enabled` |
-| `receivers.topQueries` | Up to 50 top queries from a 360-second lookback | `60s` | `topQueries.enabled` |
-| `receivers.details` | Instance settings and replication channels | `5m` | `catalog.enabled` |
-| `receivers.schema` | Schema snapshot across databases | `5m` | `catalog.enabled` |
-
-Each receiver accepts `collectionInterval`, `initialDelay`, and `timeout`. MySQL
-catalog receivers start after `30s` and report their configured intervals in
-catalog events. A target's `collectionInterval` overrides the defaults for
-performance, health, tables, and samples. Per-receiver values take precedence.
-Set `topQueries.planEvents: true` to emit estimated plans as separate
-`db.server.query_plan` events. By default, the receiver attaches available
-plans inline in `mysql.query_plan`. Set `topQueries.planCacheTTL` to change the
-cache TTL. The default is `1h`.
-
-The MySQL account needs access to `performance_schema`, process status, and
-replica status for native collection. SQL health also needs access to
-`performance_schema.threads`, `mysql.innodb_table_stats`, and
-`SHOW BINARY LOGS`. Catalog collection reads `mysql.component`,
-`performance_schema`, and visible application schemas.
-For `db.server.connection.count`, `database` is the selected MySQL database.
-Foreground connections in `Sleep` have `state="idle"`. Other
-foreground connections have `state="active"` when the command is known.
-The native `mysql.connection.count` reports connection attempts.
-Estimated plans require privileges for the statements you want to explain.
-The preset uses the Collector receiver's MySQL permissions and does not create
-database accounts. See the [MySQL receiver prerequisites](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/receiver/mysqlreceiver/README.md).
-
-Set `excludeUsers` to replace the login exclusions. The default excludes both
-configured logins, `otel`, `otel_catalog`, and `rdsadmin`. The preset filters
-events after collection. With `excludeUsers: []`, it still filters
-`information_schema` queries and known monitoring statements. It sends Coralogix metrics to
-`mysql`, query events to `mysql-slow-queries`, and catalog events to
-`resource/catalog`.
-
-For self-hosted MySQL, mount the log directory read-only and set
-`serverLogs.errorPaths` for JSON error logs or `serverLogs.slowPaths` for
-`FILE` slow query logs. Under `serverLogs`, `pollInterval` defaults to `200ms`
-and `startAt` defaults to `beginning`. The preset redacts
-slow-query text and sends server logs to `mysql-logs`. See the MySQL guides for
-[JSON error logs](https://dev.mysql.com/doc/refman/8.4/en/error-log-json.html)
-and [slow query logs](https://dev.mysql.com/doc/refman/8.4/en/slow-query-log.html).
 
 If you enable Fleet Management with Supervisor, set
 `presets.fleetManagement.supervisor.minimalCollectorConfig: false` to keep the DB preset
