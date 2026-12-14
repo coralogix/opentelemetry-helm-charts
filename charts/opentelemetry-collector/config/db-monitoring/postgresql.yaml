@@ -166,6 +166,9 @@ receivers:
         FROM pg_stat_activity a
         LEFT JOIN pg_stat_progress_vacuum v ON v.pid = a.pid
         WHERE a.pid <> pg_backend_pid()
+          {{- with .excludedUsers }}
+          AND coalesce(a.usename, '') NOT IN ({{ . }})
+          {{- end }}
           AND (a.backend_type IN ('client backend', 'autovacuum worker') OR v.pid IS NOT NULL)
           AND (a.state IS DISTINCT FROM 'idle' OR a.state_change > now() - (
             -- Convert the receiver's Go duration to a PostgreSQL interval.

@@ -724,6 +724,36 @@ WITH pg_stat_activity AS (
         self.assertCountEqual(result.stdout.splitlines(), ["100001", "100003", "100004"])
 
     @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
+    def test_activity_snapshots_exclude_users_in_sql(self):
+        receiver = f"sql_query/{PREFIX}orders_activity"
+        fixture = """
+WITH pg_stat_activity AS (
+    SELECT pid, backend_type, 'postgres' AS datname, usename,
+           'active' AS state, now() AS state_change, now() AS query_start,
+           'SELECT 1' AS query, NULL::text AS wait_event_type, NULL::text AS wait_event,
+           'test' AS application_name, NULL::inet AS client_addr, NULL::bigint AS query_id
+    FROM (VALUES
+        (100001, 'client backend', 'app'),
+        (100002, 'client backend', 'o''brien'),
+        (100003, 'client backend', 'otel'),
+        (100004, 'autovacuum worker', NULL)
+    ) AS sessions(pid, backend_type, usename)
+)
+"""
+        for exclude, expected in [(None, ["100001", "100002", "100004"]),
+                                  (["o'brien"], ["100001", "100003", "100004"]),
+                                  ([], ["100001", "100002", "100003", "100004"])]:
+            with self.subTest(exclude=exclude):
+                options = {} if exclude is None else {"excludeUsers": exclude}
+                activity = render(values(target(**options)))["receivers"][receiver]["queries"][0]["sql"]
+                result = subprocess.run(
+                    ["psql", os.environ["DB_MONITORING_TEST_DSN"], "-X", "-At", "-v", "ON_ERROR_STOP=1", "-c",
+                     f'{fixture} SELECT "postgresql.pid" FROM ({activity}) AS snapshot'],
+                    capture_output=True, text=True, check=True,
+                )
+                self.assertCountEqual(result.stdout.splitlines(), expected)
+
+    @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
     def test_connection_counts_group_client_backends_by_database_user_and_state(self):
         config = render(values(target()))
         health = config["receivers"][f"sql_query/{PREFIX}orders_health"]
@@ -919,7 +949,6 @@ WITH pg_stat_activity(backend_type, datname, usename, state) AS (VALUES
                 (1, "app", f"SELECT * FROM orders WHERE id = 42 AND email = 'secret' /*traceparent='{TRACEPARENT}'*/", TRACEPARENT),
                 (2, "app", "SELECT 'incomplete secret", ""),
                 (3, "app", "SELECT order２ FROM orders", f"00-{'0' * 32}-{SPAN_ID}-01"),
-                (4, "monitor", "SELECT 1", ""),
             ]
         ]
         records = collect_logs(config, pipeline, inputs, [

@@ -144,18 +144,18 @@
 {{- if hasKey $target "excludeUsers" }}
 {{- $users = $target.excludeUsers }}
 {{- end }}
-{{- $queryProcessors := list }}
-{{- with $users }}
+{{- /* Activity SQL excludes these users itself, and plan records carry no user; the rest need a filter. */}}
+{{- $ownQueries := list $identity }}
+{{- if and $users (or $target.querySamples.enabled $target.topQueries.enabled $target.rdsLogs.enabled) }}
 {{- $conditions := list }}
-{{- range $user := uniq . }}
+{{- range $user := uniq $users }}
 {{- $conditions = append $conditions (printf "attributes[\"postgresql.rolname\"] == %s" (toJson $user)) }}
 {{- $conditions = append $conditions (printf "attributes[\"user.name\"] == %s" (toJson $user)) }}
 {{- end }}
 {{- $filter := printf "filter/%s_own_queries" $id }}
 {{- $_ := set $generated.processors $filter (dict "error_mode" "ignore" "logs" (dict "log_record" $conditions)) }}
-{{- $queryProcessors = append $queryProcessors $filter }}
+{{- $ownQueries = list $filter $identity }}
 {{- end }}
-{{- $queryProcessors = append $queryProcessors $identity }}
 {{- /* Per-target pipelines filter and tag; shared pipelines behind forward connectors run the rest once. */}}
 {{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "kind" "queries") | fromYamlArray }}
 {{- if or $target.querySamples.enabled $target.topQueries.enabled }}
@@ -178,7 +178,7 @@
 {{- end }}
 {{- $forward := "forward/db_monitoring_postgresql_queries" }}
 {{- $_ := set $generated.connectors $forward dict }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_queries" $id) (dict "receivers" $receivers "processors" (concat (list "memory_limiter") $queryProcessors) "exporters" (list $forward)) }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_queries" $id) (dict "receivers" $receivers "processors" (concat (list "memory_limiter") $ownQueries) "exporters" (list $forward)) }}
 {{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_queries" (dict "receivers" (list $forward) "processors" (list $semconv) "exporters" $exporters) }}
 {{- end }}
 {{- if $target.activitySnapshots.enabled }}
@@ -187,7 +187,11 @@
 {{- $interval := dig $receiver "collection_interval" $activity.collection_interval ($config.receivers | default dict) }}
 {{- $intervalLiteral := $interval | toString | replace "\\" "\\\\" | replace "'" "''" | squote }}
 {{- $query := first $activity.queries }}
-{{- $_ := set $query "sql" (tpl $query.sql (dict "Template" $root.Template "activityInterval" $intervalLiteral)) }}
+{{- $excludedUsers := list }}
+{{- range uniq $users }}
+{{- $excludedUsers = append $excludedUsers (. | replace "'" "''" | squote) }}
+{{- end }}
+{{- $_ := set $query "sql" (tpl $query.sql (dict "Template" $root.Template "activityInterval" $intervalLiteral "excludedUsers" (join ", " $excludedUsers))) }}
 {{- $_ := set $generated.receivers $receiver $activity }}
 {{- $prepare := "transform/db_monitoring_activity" }}
 {{- $redact := "redaction/db_monitoring_activity" }}
@@ -197,7 +201,7 @@
 {{- $_ := set $generated.processors $clean $postgresql.processors.cleanActivity }}
 {{- $forward := "forward/db_monitoring_postgresql_activity" }}
 {{- $_ := set $generated.connectors $forward dict }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_activity" $id) (dict "receivers" (list $receiver) "processors" (concat (list "memory_limiter") $queryProcessors) "exporters" (list $forward)) }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_activity" $id) (dict "receivers" (list $receiver) "processors" (list "memory_limiter" $identity) "exporters" (list $forward)) }}
 {{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_activity" (dict "receivers" (list $forward) "processors" (list $prepare $redact $clean $semconv) "exporters" $exporters) }}
 {{- end }}
 {{- if $target.queryPlans.enabled }}
@@ -217,7 +221,7 @@
 {{- $_ := set $generated.processors $restore $postgresql.processors.restorePlans }}
 {{- $forward := "forward/db_monitoring_postgresql_plans" }}
 {{- $_ := set $generated.connectors $forward dict }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_plans" $id) (dict "receivers" $receivers "processors" (concat (list "memory_limiter") $queryProcessors) "exporters" (list $forward)) }}
+{{- $_ := set $generated.service.pipelines (printf "logs/%s_plans" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity) "exporters" (list $forward)) }}
 {{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_plans" (dict "receivers" (list $forward) "processors" (list $semconv $prepare $redact $restore) "exporters" $exporters) }}
 {{- end }}
 {{- if $target.rdsLogs.enabled }}
@@ -237,7 +241,7 @@
 {{- $filter := "filter/db_monitoring_rds_plans" }}
 {{- $_ := set $generated.processors $transform $postgresql.processors.rdsPlans }}
 {{- $_ := set $generated.processors $filter (dict "error_mode" "ignore" "logs" (dict "log_record" (list "attributes[\"postgresql.query_plan\"] == nil"))) }}
-{{- $processors := concat (list "memory_limiter" $transform $filter) $queryProcessors (list $semconv) }}
+{{- $processors := concat (list "memory_limiter" $transform $filter) $ownQueries (list $semconv) }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_rds_plans" $id) (dict "receivers" (list $receiver) "processors" $processors "exporters" $exporters) }}
 {{- end }}
 {{- end }}
