@@ -38,9 +38,11 @@ def flow(config, name):
     """A target pipeline as its data sees it: its processors, then those of the shared pipeline it forwards to."""
     pipelines = config["service"]["pipelines"]
     pipeline = copy.deepcopy(pipelines[name])
+    signal = name.split("/")[0]
     exporters = []
     for exporter in pipeline["exporters"]:
-        shared = [p for p in pipelines.values() if exporter in p.get("receivers", [])]
+        # A connector can serve several signals; data only reaches pipelines of the same signal.
+        shared = [p for key, p in pipelines.items() if key.split("/")[0] == signal and exporter in p.get("receivers", [])]
         if shared:
             pipeline["processors"] += shared[0]["processors"]
             exporters += shared[0]["exporters"]

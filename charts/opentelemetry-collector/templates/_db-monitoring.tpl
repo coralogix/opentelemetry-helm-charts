@@ -134,7 +134,8 @@
 {{- $receivers = append $receivers $tables }}
 {{- end }}
 {{- $base := required "dbMonitoring metrics requires config.service.pipelines.metrics" $config.service.pipelines.metrics }}
-{{- $forward := "forward/db_monitoring_postgresql_metrics" }}
+{{- /* forward keeps each signal apart, so metrics and query logs share this connector. */}}
+{{- $forward := "forward/db_monitoring_postgresql" }}
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "metrics/%s" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity) "exporters" (list $forward)) }}
 {{- $_ := set $generated.service.pipelines "metrics/db_monitoring_postgresql" (dict "receivers" (list $forward) "processors" (list $semconv) "exporters" $base.exporters) }}
@@ -176,7 +177,7 @@
 {{- $_ := set $generated.receivers $sampleReceiver (mustMergeOverwrite (deepCopy $postgresql.receivers.queries) $native $options.querySamples (dict "events" $sampleEvents)) }}
 {{- $receivers = append $receivers $sampleReceiver }}
 {{- end }}
-{{- $forward := "forward/db_monitoring_postgresql_queries" }}
+{{- $forward := "forward/db_monitoring_postgresql" }}
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_queries" $id) (dict "receivers" $receivers "processors" (concat (list "memory_limiter") $ownQueries) "exporters" (list $forward)) }}
 {{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_queries" (dict "receivers" (list $forward) "processors" (list $semconv) "exporters" $exporters) }}

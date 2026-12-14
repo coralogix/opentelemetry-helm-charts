@@ -14,11 +14,10 @@ metadata:
 data:
   relay: |
     connectors:
+      forward/db_monitoring_postgresql: {}
       forward/db_monitoring_postgresql_activity: {}
       forward/db_monitoring_postgresql_catalog: {}
-      forward/db_monitoring_postgresql_metrics: {}
       forward/db_monitoring_postgresql_plans: {}
-      forward/db_monitoring_postgresql_queries: {}
     exporters:
       coralogix:
         application_name: db-monitoring
@@ -1124,7 +1123,7 @@ data:
           - sql_query/db_monitoring_postgresql_orders_running_plans_billing
         logs/db_monitoring_postgresql_orders_queries:
           exporters:
-          - forward/db_monitoring_postgresql_queries
+          - forward/db_monitoring_postgresql
           processors:
           - memory_limiter
           - filter/db_monitoring_postgresql_orders_own_queries
@@ -1148,7 +1147,7 @@ data:
           processors:
           - transform/db_monitoring_postgresql
           receivers:
-          - forward/db_monitoring_postgresql_queries
+          - forward/db_monitoring_postgresql
         metrics:
           exporters:
           - coralogix
@@ -1163,10 +1162,10 @@ data:
           processors:
           - transform/db_monitoring_postgresql
           receivers:
-          - forward/db_monitoring_postgresql_metrics
+          - forward/db_monitoring_postgresql
         metrics/db_monitoring_postgresql_orders:
           exporters:
-          - forward/db_monitoring_postgresql_metrics
+          - forward/db_monitoring_postgresql
           processors:
           - memory_limiter
           - resource/db_monitoring_postgresql_orders
