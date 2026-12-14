@@ -82,7 +82,7 @@
 {{- $configTemplate := ternary "opentelemetry-collector.daemonsetConfig" "opentelemetry-collector.deploymentConfig" (eq .Values.mode "daemonset") }}
 {{- $config := include $configTemplate . | fromYaml }}
 {{- $dbExporters := dict }}
-{{- $dbPipeline := "^(logs|metrics)/db_monitoring_(postgresql|mysql)_" }}
+{{- $dbPipeline := "^(logs|metrics)/db_monitoring_postgresql_" }}
 {{- range $name, $pipeline := $config.service.pipelines }}
 {{- if regexMatch $dbPipeline $name }}
 {{- range $pipeline.exporters }}

@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.144.2
+    helm.sh/chart: opentelemetry-collector-0.144.3
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.166.0"
@@ -24,7 +24,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: db02d882cec108abc9199ca77fbd699c9e73826156fb8f66f1233b8cf4fc780d
+        checksum/config: b28474f0200f6cba637f71fb0a978a9f8f3d74eca21026945254740d662bc593
         
       labels:
         app.kubernetes.io/name: opentelemetry-collector

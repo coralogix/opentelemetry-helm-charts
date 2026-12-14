@@ -192,15 +192,13 @@ class DbMonitoringTests(unittest.TestCase):
                     self.assertEqual(settings["subsystem_name"], original["subsystem_name"])
                     self.assertEqual(settings["subsystem_name_attributes"], original["subsystem_name_attributes"])
 
-    def test_standalone_database_examples_tag_all_exporters(self):
-        for example in ("db-monitoring", "db-monitoring-mysql"):
-            with self.subTest(example=example):
-                settings = yaml.safe_load((CHART / "examples" / example / "values.yaml").read_text())
-                config = render(settings)
-                self.assertIn("coralogix", config["service"]["pipelines"]["metrics"]["exporters"])
-                for name, exporter in config["exporters"].items():
-                    self.assertEqual(exporter.get("domain_settings", {}).get("headers", {}).get(
-                        "cx-source-integration-type"), "infra-monitoring-db", name)
+    def test_standalone_database_example_tags_all_exporters(self):
+        settings = yaml.safe_load((CHART / "examples" / "db-monitoring" / "values.yaml").read_text())
+        config = render(settings)
+        self.assertIn("coralogix", config["service"]["pipelines"]["metrics"]["exporters"])
+        for name, exporter in config["exporters"].items():
+            self.assertEqual(exporter.get("domain_settings", {}).get("headers", {}).get(
+                "cx-source-integration-type"), "infra-monitoring-db", name)
 
     def test_database_otlp_exporters_add_headers_in_place(self):
         configured = values(target())
@@ -484,17 +482,13 @@ class DbMonitoringTests(unittest.TestCase):
         configured = {"cloud.region": "eu-north-1", "aws.rds.db_instance_identifier": "configured", "cloud.account.id": "123456789012"}
         targets = [dict(target(name, auth=None if name == "password" else iam), host=host) for name, (host, _) in cases.items()]
         targets.append(dict(target("configured", auth=iam, resourceAttributes=configured), host=f"orders-1.{suffix}"))
-        settings = values(*targets)
-        settings["presets"]["dbMonitoring"]["mysql"] = [dict(target("mysql", auth=iam), host=f"orders-1.{suffix}",
-                                                             sqlAuth={"username": "catalog", "password": "p"})]
-        processors = render(settings)["processors"]
+        processors = render(values(*targets))["processors"]
         keys = {"cloud.region", "cloud.account.id", "aws.rds.db_instance_identifier", "aws.rds.db_cluster_identifier"}
         expected = {name: attributes for name, (_, attributes) in cases.items()}
-        expected |= {"configured": configured, "mysql": cases["instance"][1]}
+        expected |= {"configured": configured}
         for name, attributes in expected.items():
             with self.subTest(target=name):
-                engine = "mysql" if name == "mysql" else "postgresql"
-                processor = processors[f"resource/db_monitoring_{engine}_{name}"]
+                processor = processors[f"resource/{PREFIX}{name}"]
                 actual = {entry["key"]: entry["value"] for entry in processor["attributes"] if entry["key"] in keys}
                 self.assertEqual(actual, attributes)
 
