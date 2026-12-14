@@ -651,6 +651,13 @@ class DbMonitoringTests(unittest.TestCase):
             with self.subTest(configured=configured), self.assertRaises(ValueError):
                 render(configured)
 
+    def test_daemonset_mode_is_rejected(self):
+        configured = yaml.safe_load((CHART / "examples/db-monitoring/values.yaml").read_text())
+        configured["mode"] = "daemonset"
+        with self.assertRaises(ValueError) as raised:
+            render(configured)
+        self.assertIn("[ERROR] presets.dbMonitoring is not suitable for daemonset mode", str(raised.exception))
+
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
     def test_collector_accepts_example_in_each_mode(self):
         configured = yaml.safe_load((CHART / "examples/db-monitoring/values.yaml").read_text())
@@ -660,7 +667,7 @@ class DbMonitoringTests(unittest.TestCase):
             ORDERS_DB_PASSWORD="test",
             CORALOGIX_PRIVATE_KEY="test",
         )
-        for mode in ["daemonset", "deployment", "statefulset"]:
+        for mode in ["deployment", "statefulset"]:
             configured["mode"] = mode
             if mode != "deployment":
                 configured["rollout"] = {"strategy": "RollingUpdate"}

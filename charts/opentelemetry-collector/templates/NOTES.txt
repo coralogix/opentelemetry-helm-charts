@@ -15,6 +15,10 @@
 {{ end }}
 {{ end }}
 
+{{- if and .Values.presets.dbMonitoring.enabled (eq .Values.mode "daemonset") }}
+{{- fail "[ERROR] presets.dbMonitoring is not suitable for daemonset mode. Every node would query the same databases. Please use deployment or statefulset mode." }}
+{{- end }}
+
 {{- if .Values.presets.kubernetesResources.enabled }}
 {{- if eq .Values.mode "daemonset"}}
 {{- fail "Kubernetes Resources preset is not suitable for daemonset mode. Please use statefulset or deployment mode."}}
@@ -79,8 +83,7 @@
 {{- end }}
 
 {{- if and .Values.presets.dbMonitoring.enabled .Values.configMap.create }}
-{{- $configTemplate := ternary "opentelemetry-collector.daemonsetConfig" "opentelemetry-collector.deploymentConfig" (eq .Values.mode "daemonset") }}
-{{- $config := include $configTemplate . | fromYaml }}
+{{- $config := include "opentelemetry-collector.deploymentConfig" . | fromYaml }}
 {{- $dbExporters := dict }}
 {{- $dbPipeline := "^(logs|metrics)/db_monitoring_postgresql_" }}
 {{- range $name, $pipeline := $config.service.pipelines }}
