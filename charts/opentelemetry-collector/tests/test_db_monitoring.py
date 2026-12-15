@@ -984,5 +984,94 @@ WITH pg_stat_activity(backend_type, datname, usename, state) AS (VALUES
 
 
 
+class TestPostgresqlStderr(unittest.TestCase):
+    def setUp(self):
+        self.log_values = {
+            "mode": "daemonset",
+            "presets": {
+                "logsCollection": {"enabled": True},
+                "kubernetesAttributes": {"enabled": True},
+            },
+        }
+
+    def test_default_preset_is_opt_in(self):
+        config = render(self.log_values)
+        self.assertNotIn("routing/postgresql", config.get("connectors", {}))
+        self.assertEqual(config["service"]["pipelines"]["logs"]["exporters"], ["debug"])
+        self.log_values["presets"]["logsCollection"]["postgresql"] = None
+        self.assertEqual(render(self.log_values), config)
+
+    def test_routes_after_enrichment_and_before_stream_is_removed(self):
+        values = self.log_values
+        values["presets"]["logsCollection"].update({
+            "postgresql": {"enabled": True},
+            "reduceLogAttributes": {"enabled": True},
+        })
+        values["config"] = {"processors": {"k8s_attributes": {"extract": {"annotations": [
+            {"from": "pod", "key": "custom.io/example", "tag_name": "example"}
+        ]}}}}
+        config = render(values)
+        annotations = config["processors"]["k8s_attributes"]["extract"]["annotations"]
+        self.assertEqual(
+            [rule["key"] for rule in annotations],
+            ["custom.io/example", "coralogix.com/db-monitoring"],
+        )
+        connector = config["connectors"]["routing/postgresql"]
+        self.assertEqual(connector["default_pipelines"], ["logs/postgresql_default"])
+        self.assertEqual(connector["table"][0]["condition"],
+                         'resource.attributes["dbm.engine"] == "postgresql" and log.attributes["log.iostream"] == "stderr"')
+        pipelines = config["service"]["pipelines"]
+        self.assertIn("k8s_attributes", pipelines["logs"]["processors"])
+        self.assertNotIn("transform/reduce_log_attributes", pipelines["logs"]["processors"])
+        self.assertEqual(pipelines["logs"]["exporters"], ["routing/postgresql"])
+        self.assertEqual(pipelines["logs/postgresql"]["processors"],
+                         ["transform/postgresql_stderr", "transform/reduce_log_attributes"])
+        self.assertEqual(pipelines["logs/postgresql_default"]["processors"], ["transform/reduce_log_attributes"])
+        for branch in ("logs/postgresql", "logs/postgresql_default"):
+            self.assertEqual(pipelines[branch]["exporters"], ["debug"])
+
+    def test_custom_multiline_rule_can_select_stderr(self):
+        self.log_values["presets"]["logsCollection"].update({
+            "postgresql": {"enabled": True},
+            "multilineConfigs": [
+                {"containerName": {"value": "db"}, "stream": "stderr", "firstEntryRegex": "^CUSTOM"},
+                {"containerName": {"value": "app"}, "firstEntryRegex": "^APP"},
+            ],
+        })
+        config = render(self.log_values)
+        operators = config["receivers"]["file_log"]["operators"]
+        routes = next(op["routes"] for op in operators if op.get("default") == "clean-up-log-record")
+        self.assertEqual([route["output"] for route in routes], ["db_stderr", "app", "postgresql-stderr-recombine"])
+        self.assertIn('(attributes["log.iostream"]) == "stderr"', routes[0]["expr"])
+        self.assertNotIn("log.iostream", routes[1]["expr"])
+        self.assertIn('attributes["log.iostream"] == "stderr"', routes[2]["expr"])
+
+    def test_database_routing_attribute_is_scoped_to_postgresql_stderr(self):
+        self.log_values["presets"]["logsCollection"]["postgresql"] = {"enabled": True}
+        self.log_values["presets"]["coralogixExporter"] = {
+            "enabled": True, "domain": "example.com", "privateKey": "${env:CX_KEY}",
+        }
+        config = render(self.log_values)
+        pipelines = config["service"]["pipelines"]
+        for branch in ("logs/postgresql", "logs/postgresql_default"):
+            self.assertEqual(pipelines[branch]["exporters"], ["debug", "coralogix"])
+        self.assertNotIn("cx-source-integration-type", config["exporters"]["coralogix"]["logs"]["headers"])
+        processor = "transform/postgresql_stderr"
+        self.assertIn(processor, pipelines["logs/postgresql"]["processors"])
+        self.assertNotIn(processor, pipelines["logs/postgresql_default"]["processors"])
+        self.assertIn('set(attributes["cx.source.integration.type"], "db-logs")',
+                      config["processors"][processor]["log_statements"][0]["statements"])
+
+    def test_requires_daemonset_and_kubernetes_attributes(self):
+        self.log_values["presets"]["logsCollection"]["postgresql"] = {"enabled": True}
+        self.log_values["mode"] = "deployment"
+        with self.assertRaisesRegex(ValueError, "postgresql requires daemonset mode"):
+            render(self.log_values)
+        self.log_values["mode"] = "daemonset"
+        self.log_values["presets"]["kubernetesAttributes"]["enabled"] = False
+        with self.assertRaisesRegex(ValueError, "requires presets.logsCollection.enabled, presets.kubernetesAttributes.enabled"):
+            render(self.log_values)
+
+
 if __name__ == "__main__":
     unittest.main()

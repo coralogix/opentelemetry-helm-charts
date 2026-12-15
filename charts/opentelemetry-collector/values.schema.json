@@ -644,6 +644,16 @@
               "description": "Specifies whether the collector should collect logs.",
               "type": "boolean"
             },
+            "postgresql": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Process PostgreSQL stderr from opted-in pods in the Collector DaemonSet.",
+                  "type": "boolean"
+                }
+              }
+            },
             "includeCollectorLogs": {
               "description": "Specifies whether the collector should collect its own logs.",
               "type": "boolean"
@@ -675,7 +685,13 @@
             "multilineConfigs": {
               "type": "array",
               "items": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "stream": {
+                    "description": "Optional container output stream to match.",
+                    "enum": ["stdout", "stderr"]
+                  }
+                }
               }
             },
             "reduceLogAttributes": {
