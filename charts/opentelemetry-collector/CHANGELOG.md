@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.0 / 2026-12-15
+
+- [Feat] Bump the OpenTelemetry Collector image to v0.167.0.
+
 ### v0.144.3 / 2026-12-14
 
 - [Breaking] `presets.dbMonitoring`: remove MySQL support. `presets.dbMonitoring.mysql` is no longer accepted; only PostgreSQL targets are supported. The separate `presets.mysql` preset is unchanged.
