@@ -330,6 +330,9 @@ Build config file for daemonset OpenTelemetry Collector
 {{- end }}
 {{- $config = (include "opentelemetry-collector.applyRoutingProcessorAsLast" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- $config = (include "opentelemetry-collector.applyMemoryLimiterProcessorAsFirst" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- if (.Values.presets.logsCollection.postgresql | default dict).enabled }}
+{{- $config = include "opentelemetry-collector.applyPostgresqlStderrConfig" (dict "root" . "config" $config) | fromYaml }}
+{{- end }}
 {{- $config = (include "opentelemetry-collector.assertProfilesExporter" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- $config = (include "opentelemetry-collector.removeEmptyPipelines" (dict "config" $config) | fromYaml) }}
 {{- $supervisorEnabled := and (.Values.presets.fleetManagement.enabled) (.Values.presets.fleetManagement.supervisor.enabled) }}
@@ -1231,12 +1234,17 @@ receivers:
       - type: move
         from: attributes.uid
         to: resource["k8s.pod.uid"]
-      {{- if .Values.presets.logsCollection.multilineConfigs }}
+      {{- $postgresql := (.Values.presets.logsCollection.postgresql | default dict).enabled }}
+      {{- if or .Values.presets.logsCollection.multilineConfigs $postgresql }}
       - type: router
         routes:
         {{- range $.Values.presets.logsCollection.multilineConfigs }}
           - output: {{ include "opentelemetry-collector.newlineKey" . | quote }}
             expr: {{ include "opentelemetry-collector.newlineExpr" . | quote }}
+        {{- end }}
+        {{- if $postgresql }}
+          - output: postgresql-stderr-recombine
+            expr: 'resource["k8s.container.name"] == "postgres" && attributes["log.iostream"] == "stderr"'
         {{- end }}
         default: clean-up-log-record
       {{- range $.Values.presets.logsCollection.multilineConfigs }}
@@ -1252,6 +1260,18 @@ receivers:
         {{- if hasKey . "combineWith" }}
         combine_with: {{ .combineWith | quote }}
         {{- end }}
+      {{- end }}
+      {{- if $postgresql }}
+      # Default PostgreSQL prefix. User-supplied multiline rules take precedence.
+      - type: recombine
+        id: postgresql-stderr-recombine
+        output: clean-up-log-record
+        combine_field: attributes.log
+        source_identifier: attributes["log.file.path"]
+        is_first_entry: 'attributes.log matches "^\\d{4}-\\d{2}-\\d{2} .* \\[\\d+\\] "'
+        max_log_size: {{ .Values.presets.logsCollection.maxRecombineLogSize }}
+        max_unmatched_batch_size: {{ .Values.presets.logsCollection.maxUnmatchedBatchSize }}
+        max_batch_size: {{ .Values.presets.logsCollection.maxBatchSize }}
       {{- end }}
       {{- end }}
       # Clean up log body
@@ -5557,4 +5577,86 @@ processors:
         enabled: true
         attributes: ["db.statement", "elasticsearch.body"]
 {{- end }}
+{{- end }}
+
+{{- define "opentelemetry-collector.applyPostgresqlStderrConfig" -}}
+{{- $logs := .config.service.pipelines.logs }}
+{{- if not $logs.exporters }}
+{{- fail "[ERROR] presets.logsCollection.postgresql requires an exporter in the logs pipeline." }}
+{{- end }}
+{{- /* Route before reducing log attributes or running the legacy routing processor. */}}
+{{- $processors := $logs.processors | default list }}
+{{- $split := len $processors }}
+{{- range $index, $processor := $processors }}
+{{- if or (eq $processor "transform/reduce_log_attributes") (eq $processor "routing") (hasPrefix "routing/" $processor) }}
+{{- $split = $index }}
+{{- break }}
+{{- end }}
+{{- end }}
+{{- $generated := include "opentelemetry-collector.postgresqlStderrConfig" (dict "root" .root "exporters" $logs.exporters "processors" (slice $processors $split)) | fromYaml }}
+{{- $annotationRules := $generated.processors.k8sattributes.extract.annotations }}
+{{- $config := mustMergeOverwrite $generated .config }}
+{{- $extract := $config.processors.k8sattributes.extract }}
+{{- $renamedExtract := dig "processors" "k8s_attributes" "extract" (dict) .config }}
+{{- if and .root.Values.rewriteDeprecatedComponentNames (hasKey $renamedExtract "annotations") }}
+{{- $extract = $renamedExtract }}
+{{- end }}
+{{- $_ := set $extract "annotations" (concat ($extract.annotations | default list) $annotationRules | uniq) }}
+{{- $_ := set $config.service.pipelines.logs "processors" (slice $processors 0 $split) }}
+{{- $_ := set $config.service.pipelines.logs "exporters" (list "routing/postgresql") }}
+{{- $config | toYaml }}
+{{- end }}
+
+{{- define "opentelemetry-collector.postgresqlStderrConfig" -}}
+{{- $cluster := tpl (.root.Values.presets.metadata.clusterName | default .root.Values.global.clusterName | default "") .root }}
+processors:
+  k8sattributes:
+    extract:
+      annotations:
+        - from: pod
+          key: coralogix.com/db-monitoring
+          tag_name: dbm.engine
+  # Parse the expected PostgreSQL prefix while keeping the full message and plan.
+  transform/postgresql_stderr:
+    error_mode: ignore
+    log_statements:
+      - context: resource
+        statements:
+          - set(attributes["db.system.name"], "postgresql")
+          - set(attributes["cx.source.integration.type"], "db-logs")
+          - set(cache["cluster"], Coalesce([attributes["k8s.cluster.name"], {{ $cluster | quote }}]))
+          - >-
+            set(attributes["cx.db.instance.id"], Concat([cache["cluster"], attributes["k8s.namespace.name"], attributes["k8s.statefulset.name"]], "/"))
+            where attributes["cx.db.instance.id"] == nil and cache["cluster"] != "" and
+            attributes["k8s.namespace.name"] != nil and attributes["k8s.statefulset.name"] != nil
+      - context: log
+        statements:
+          - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\d{4}-\\d{2}-\\d{2} \\S+ \\S+ \\[\\d+\\] (?P<sqlstate>[0-9A-Z]{5}) (?:.*? (?P<queryid>-?\\d+) )?(?P<severity>[A-Z]+):"), "upsert") where IsString(log.body)'
+          - set(log.attributes["postgresql.sqlstate"], log.cache["sqlstate"]) where log.cache["sqlstate"] != nil
+          - set(log.attributes["postgresql.queryid"], log.cache["queryid"]) where log.cache["queryid"] != nil and log.cache["queryid"] != "0"
+          - set(log.severity_text, log.cache["severity"]) where log.cache["severity"] != nil
+          - set(log.severity_number, SEVERITY_NUMBER_ERROR) where log.severity_text == "ERROR"
+          - set(log.severity_number, SEVERITY_NUMBER_FATAL) where log.severity_text == "FATAL" or log.severity_text == "PANIC"
+          - set(log.severity_number, SEVERITY_NUMBER_WARN) where log.severity_text == "WARNING"
+          - set(log.severity_number, SEVERITY_NUMBER_INFO) where log.severity_text == "LOG" or log.severity_text == "INFO" or log.severity_text == "NOTICE"
+connectors:
+  # Send opted-in PostgreSQL stderr to PostgreSQL processing.
+  routing/postgresql:
+    error_mode: ignore
+    default_pipelines: [logs/postgresql_default]
+    table:
+      - condition: >-
+          resource.attributes["dbm.engine"] == "postgresql" and
+          log.attributes["log.iostream"] == "stderr"
+        pipelines: [logs/postgresql]
+service:
+  pipelines:
+    logs/postgresql:
+      receivers: [routing/postgresql]
+      processors: {{ prepend .processors "transform/postgresql_stderr" | toJson }}
+      exporters: {{ .exporters | toJson }}
+    logs/postgresql_default:
+      receivers: [routing/postgresql]
+      processors: {{ .processors | toJson }}
+      exporters: {{ .exporters | toJson }}
 {{- end }}

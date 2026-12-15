@@ -531,6 +531,77 @@ config:
           - otlphttp
 ```
 
+#### PostgreSQL server logs
+
+Enable the PostgreSQL option on the Collector DaemonSet that reads Kubernetes container logs.
+Both branches use the configured logs exporters. The PostgreSQL branch sets
+the `cx.source.integration.type` resource attribute to `db-logs`.
+
+```yaml
+mode: daemonset
+presets:
+  logsCollection:
+    enabled: true
+    postgresql:
+      enabled: true
+  kubernetesAttributes:
+    enabled: true
+  metadata:
+    enabled: true
+    clusterName: production
+```
+
+Configure PostgreSQL to write to container stderr with the supported prefix. If PostgreSQL
+currently collects its logs in files, changing `logging_collector` requires a database restart.
+
+```ini
+logging_collector = off
+log_destination = 'stderr'
+log_line_prefix = '%m [%p] %e %q%u@%d %Q '
+compute_query_id = on
+```
+
+Add the annotation to the PostgreSQL workload's pod template.
+
+```yaml
+spec:
+  template:
+    metadata:
+      annotations:
+        coralogix.com/db-monitoring: postgresql
+```
+
+The annotation routes stderr from all containers in the pod, including sidecars.
+The built-in multiline rule matches containers named `postgres`. For a different
+container name or first-line pattern, add a scoped rule under
+`presets.logsCollection.multilineConfigs`. For example, a container named `db`
+with the supported PostgreSQL prefix uses this rule.
+
+```yaml
+presets:
+  logsCollection:
+    multilineConfigs:
+      - namespaceName:
+          value: databases
+        containerName:
+          value: db
+        stream: stderr
+        firstEntryRegex: '^\d{4}-\d{2}-\d{2} .* \[\d+\] '
+```
+
+The receiver applies multiline rules before Kubernetes annotation enrichment.
+The processing pipeline preserves the recombined message body and parses
+severity, SQLSTATE and query ID when the prefix matches. For a StatefulSet, it
+adds `cx.db.instance.id` in the form
+`<cluster>/<namespace>/<statefulset>` when the cluster name is available.
+Use the same value as `instanceId` on the corresponding database monitoring
+target.
+
+Use the existing **maxRecombineLogSize** and **maxBatchSize** values under
+**presets.logsCollection** to control how much data the Collector recombines in
+one record. Coralogix EU2 returned large plans truncated to 32,000 bytes in the
+end-to-end test, even though the Collector sent the full plans.
+
 ### Configuration for ECS container attributes
 
 The `ecsAttributesContainerLogs` preset adds `ecsattributes/container-logs` to logs, traces,
