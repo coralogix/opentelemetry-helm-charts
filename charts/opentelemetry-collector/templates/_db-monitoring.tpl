@@ -158,7 +158,9 @@
 {{- $ownQueries = list $filter $identity }}
 {{- end }}
 {{- /* Per-target pipelines filter and tag; shared pipelines behind forward connectors run the rest once. */}}
-{{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "kind" "queries") | fromYamlArray }}
+{{- $exporters := (required "dbMonitoring logs requires config.service.pipelines.logs" $config.service.pipelines.logs).exporters }}
+{{- $_ := set $generated.processors "resource/db_monitoring_statements" (dict "attributes" (list (dict "key" "cx.source.integration.type" "value" "db-statements" "action" "upsert"))) }}
+{{- $_ := set $generated.processors "resource/db_monitoring_activity" (dict "attributes" (list (dict "key" "cx.source.integration.type" "value" "db-activity" "action" "upsert"))) }}
 {{- if or $target.querySamples.enabled $target.topQueries.enabled }}
 {{- $receiver := printf "postgresql/%s_queries" $id }}
 {{- $receivers := list $receiver }}
@@ -180,7 +182,7 @@
 {{- $forward := "forward/db_monitoring_postgresql" }}
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_queries" $id) (dict "receivers" $receivers "processors" (concat (list "memory_limiter") $ownQueries) "exporters" (list $forward)) }}
-{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_queries" (dict "receivers" (list $forward) "processors" (list $semconv) "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_queries" (dict "receivers" (list $forward) "processors" (list $semconv "resource/db_monitoring_statements") "exporters" $exporters) }}
 {{- end }}
 {{- if $target.activitySnapshots.enabled }}
 {{- $receiver := printf "sql_query/%s_activity" $id }}
@@ -203,7 +205,7 @@
 {{- $forward := "forward/db_monitoring_postgresql_activity" }}
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_activity" $id) (dict "receivers" (list $receiver) "processors" (list "memory_limiter" $identity) "exporters" (list $forward)) }}
-{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_activity" (dict "receivers" (list $forward) "processors" (list $prepare $redact $clean $semconv) "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_activity" (dict "receivers" (list $forward) "processors" (list $prepare $redact $clean $semconv "resource/db_monitoring_activity") "exporters" $exporters) }}
 {{- end }}
 {{- if $target.queryPlans.enabled }}
 {{- $receivers := list }}
@@ -234,7 +236,7 @@
 {{- $forward := "forward/db_monitoring_postgresql_plans" }}
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_plans" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity) "exporters" (list $forward)) }}
-{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_plans" (dict "receivers" (list $forward) "processors" (list $semconv $prepare $redact $restore) "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_plans" (dict "receivers" (list $forward) "processors" (list $semconv $prepare $redact $restore "resource/db_monitoring_statements") "exporters" $exporters) }}
 {{- end }}
 {{- if $target.rdsLogs.enabled }}
 {{- $receiver := printf "aws_cloudwatch/%s_rds_logs" $id }}
@@ -253,7 +255,7 @@
 {{- $filter := "filter/db_monitoring_rds_plans" }}
 {{- $_ := set $generated.processors $transform $postgresql.processors.rdsPlans }}
 {{- $_ := set $generated.processors $filter (dict "error_mode" "ignore" "logs" (dict "log_record" (list "attributes[\"postgresql.query_plan\"] == nil"))) }}
-{{- $processors := concat (list "memory_limiter" $transform $filter) $ownQueries (list $semconv) }}
+{{- $processors := concat (list "memory_limiter" $transform $filter) $ownQueries (list $semconv "resource/db_monitoring_statements") }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_rds_plans" $id) (dict "receivers" (list $receiver) "processors" $processors "exporters" $exporters) }}
 {{- end }}
 {{- end }}
@@ -282,6 +284,7 @@
 {{- $schemaInterval := dig $schema "collection_interval" $options.schema.collection_interval $receiverOverrides }}
 {{- $intervalStatements = append $intervalStatements (printf $setInterval (toJson $schemaInterval) (printf `body == "db.schema" and attributes["datname"] == %s` (toJson $database))) }}
 {{- end }}
+{{- $_ := set $generated.processors "resource/db_monitoring_catalog" (dict "attributes" (list (dict "key" "cx.source.integration.type" "action" "delete"))) }}
 {{- $catalog := "transform/db_monitoring_catalog" }}
 {{- $_ := set $generated.processors $catalog $postgresql.processors.catalog }}
 {{- $catalogInterval := printf "transform/%s_catalog_interval" $id }}
@@ -296,29 +299,14 @@
 {{- $forward := "forward/db_monitoring_postgresql_catalog" }}
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (append $catalogProcessors $catalogInterval) "exporters" (list $forward)) }}
-{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_catalog" (dict "receivers" (list $forward) "processors" (list $catalog) "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_catalog" (dict "receivers" (list $forward) "processors" (list "resource/db_monitoring_catalog" $catalog) "exporters" $exporters) }}
 {{- end }}
 {{- end }}
 {{- $iamExtensions := keys $generated.extensions | sortAlpha }}
 {{- if not $generated.connectors }}
 {{- $_ := unset $generated "connectors" }}
 {{- end }}
-{{- $databasePipelines := keys $generated.service.pipelines }}
 {{- $result := mustMergeOverwrite $generated $config }}
-{{- range $pipeline := $databasePipelines }}
-{{- $signal := first (splitList "/" $pipeline) }}
-{{- range (get $result.service.pipelines $pipeline | default dict).exporters }}
-{{- $type := first (splitList "/" .) }}
-{{- $settings := get $result.exporters . | default dict }}
-{{- $headers := dict "headers" (dict "cx-source-integration-type" "infra-monitoring-db") }}
-{{- if eq $type "coralogix" }}
-{{- /* Explicit signal endpoints bypass domain settings. */}}
-{{- $_ := set $result.exporters . (mustMergeOverwrite $settings (dict "domain_settings" $headers $signal (deepCopy $headers))) }}
-{{- else if or (has $type (list "otlp" "otlp_grpc" "otlphttp" "otlp_http")) (kindIs "map" (get $settings "headers")) }}
-{{- $_ := set $result.exporters . (mustMergeOverwrite $settings $headers) }}
-{{- end }}
-{{- end }}
-{{- end }}
 {{- if $iamExtensions }}
 {{- $_ := set $result.service "extensions" (concat ($result.service.extensions | default list) $iamExtensions | uniq) }}
 {{- end }}
@@ -364,12 +352,8 @@ aws.rds.db_cluster_identifier: {{ . | quote }}
 {{- $name := printf "coralogix/%s_db_monitoring_%s" (last (splitList "/" $exporter)) $.kind }}
 {{- $settings := deepCopy (index $.config.exporters $exporter) }}
 {{- $_ := set $settings "subsystem_name_attributes" list }}
-{{- if eq $.kind "catalog" }}
 {{- $settings = mustMergeOverwrite $settings (dict "application_name" "resource" "subsystem_name" "catalog" "logs" (dict "headers" (dict "x-coralogix-ingress" "metadata-as-otlp-logs/v1"))) }}
 {{- $_ := set $settings "application_name_attributes" list }}
-{{- else }}
-{{- $_ := set $settings "subsystem_name" "postgresql-slow-queries" }}
-{{- end }}
 {{- $_ := set $.generated $name $settings }}
 {{- $exporters = append $exporters $name }}
 {{- else }}

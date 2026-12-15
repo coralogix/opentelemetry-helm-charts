@@ -416,10 +416,14 @@ Schemas from different databases remain separate, even when their definitions ma
   pipelines inherit their exporters, the chart removes pipelines without receivers or
   exporters. This keeps the DB pipelines and any collector self metrics without an
   unused OTLP receiver.
-- For each Coralogix destination, the preset sends query samples, top queries, and
-  plans to subsystem `postgresql-slow-queries`. It sends catalog events with application
-  `resource`, subsystem `catalog`, and the metadata ingress header. Other exporters
-  receive both kinds of events as logs.
+- Activity records carry the resource attribute `cx.source.integration.type: db-activity`.
+  Query samples, top queries, and plans (including RDS auto-explain plans) carry
+  `cx.source.integration.type: db-statements`. They share the configured log exporters
+  and their queues. Catalog events do not carry this attribute and use application
+  `resource`, subsystem `catalog`, and the metadata ingress header for Coralogix.
+  Other configured exporters receive catalog events as logs. No `db-logs` stream is
+  configured by this preset. Remove any manually configured `cx-source-integration-type`
+  header when upgrading; the preset does not remove user-provided headers.
 - Query events use `event.name` and `postgresql.queryid`. Plan events carry the plan in
   `postgresql.query_plan`, with `db.plan.source`, `db.namespace`, and `db.query.text`.
   Top query events carry no plan. Sample events with SQLCommenter trace context include
