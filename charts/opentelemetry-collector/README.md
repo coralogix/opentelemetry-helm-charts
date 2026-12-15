@@ -422,9 +422,7 @@ Schemas from different databases remain separate, even when their definitions ma
   and their queues. The catalog pipeline does not set or remove this attribute, so
   any existing value is preserved. Catalog events use application `resource`, subsystem
   `catalog`, and the metadata ingress header for Coralogix.
-  Other configured exporters receive catalog events as logs. No `db-logs` stream is
-  configured by this preset. Remove any manually configured `cx-source-integration-type`
-  header when upgrading; the preset does not remove user-provided headers.
+  Other configured exporters receive catalog events as logs.
 - Query events use `event.name` and `postgresql.queryid`. Plan events carry the plan in
   `postgresql.query_plan`, with `db.plan.source`, `db.namespace`, and `db.query.text`.
   Top query events carry no plan. Sample events with SQLCommenter trace context include
