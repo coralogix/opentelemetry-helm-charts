@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-ebpf-instrumentation
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-ebpf-instrumentation-0.1.30
+    helm.sh/chart: opentelemetry-ebpf-instrumentation-0.1.31
     app.kubernetes.io/name: opentelemetry-ebpf-instrumentation
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "v1.0.0"
@@ -86,3 +86,14 @@ data:
       endpoint: http://${HOST_IP}:4318
     otel_traces_export:
       endpoint: http://${HOST_IP}:4317
+    routes:
+      ignored_patterns:
+      - /health/*
+      - /healthz/*
+      - /livez/*
+      - /readyz/*
+      - /actuator/health/*
+      - /actuator/prometheus
+      - /metrics
+      - /-/healthy
+      - /-/ready
