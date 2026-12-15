@@ -156,3 +156,18 @@ is the only condition needed.
 true
 {{- end -}}
 {{- end }}
+
+{{/*
+GOMEMLIMIT for a Kubernetes memory quantity: 80% of it, in MiB.
+*/}}
+{{- define "obi.gomemlimit" -}}
+{{- $quantity := toString . -}}
+{{- $number := regexFind "^[0-9]+(\\.[0-9]+)?" $quantity -}}
+{{- $suffix := trimPrefix $number $quantity -}}
+{{- $factors := dict "" 1.0 "k" 1e3 "M" 1e6 "G" 1e9 "T" 1e12 "Ki" 0x1p10 "Mi" 0x1p20 "Gi" 0x1p30 "Ti" 0x1p40 -}}
+{{- if or (not $number) (not (hasKey $factors $suffix)) -}}
+{{- fail (printf "useGOMEMLIMIT: cannot read resources.limits.memory %q; set GOMEMLIMIT in env or useGOMEMLIMIT: false" $quantity) -}}
+{{- end -}}
+{{- $bytes := mulf ($number | float64) (get $factors $suffix) -}}
+{{- printf "%dMiB" (divf (mulf $bytes 0.8) 0x1p20 | floor | int64) -}}
+{{- end }}
