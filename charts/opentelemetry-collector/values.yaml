@@ -205,7 +205,10 @@ presets:
     #   querySamples: {enabled: true}
     #   activitySnapshots: {enabled: true}
     #   topQueries: {enabled: true}
-    #   queryPlans: {enabled: true}      # PostgreSQL 16+. Plans appear once config/db-monitoring/postgresql-explain.sql is installed.
+    #   queryPlans:                      # PostgreSQL 16+. Plans appear once config/db-monitoring/postgresql-explain.sql is installed.
+    #     enabled: true
+    #     topFunction: otel.explain_top          # Lowercase schema.function names of the plan functions.
+    #     runningFunction: otel.explain_running
     #   catalog: {enabled: true}          # Instance settings and per-database schemas.
   # Adds ECS container logs attributes enrichment processor that extracts container_id from log.file.path
   # NOTE: The preset name is incorrect; it should be ecsContainerAttributes.

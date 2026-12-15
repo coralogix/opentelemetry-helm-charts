@@ -28,6 +28,10 @@
       "type": "string",
       "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
     },
+    "dbMonitoringFunction": {
+      "type": "string",
+      "pattern": "^[a-z_][a-z0-9_]*\\.[a-z_][a-z0-9_]*$"
+    },
     "dbMonitoringReceiver": {
       "type": "object",
       "additionalProperties": false,
@@ -600,11 +604,19 @@
                     }
                   },
                   "queryPlans": {
-                    "description": "Collect estimated plans through the otel.explain_top and otel.explain_running functions. Needs PostgreSQL 16 or later. Plans appear once config/db-monitoring/postgresql-explain.sql is installed in each selected database.",
+                    "description": "Collect estimated plans through the topFunction and runningFunction functions. Needs PostgreSQL 16 or later. Plans appear once config/db-monitoring/postgresql-explain.sql is installed in each selected database.",
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                      "enabled": { "type": "boolean" }
+                      "enabled": { "type": "boolean" },
+                      "topFunction": {
+                        "description": "Lowercase schema.function name of the function that plans the top statements. Default: otel.explain_top.",
+                        "$ref": "#/$defs/dbMonitoringFunction"
+                      },
+                      "runningFunction": {
+                        "description": "Lowercase schema.function name of the function that plans running statements. Default: otel.explain_running.",
+                        "$ref": "#/$defs/dbMonitoringFunction"
+                      }
                     }
                   },
                   "catalog": {
