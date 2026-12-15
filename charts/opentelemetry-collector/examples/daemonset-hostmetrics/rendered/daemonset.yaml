@@ -6,10 +6,10 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.144.4
+    helm.sh/chart: opentelemetry-collector-0.145.0
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
-    app.kubernetes.io/version: "0.166.0"
+    app.kubernetes.io/version: "0.167.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   selector:
@@ -22,7 +22,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: e47207740384468b8575d778cda445f9dd7f7003a34156ed6443e3d8360ac40d
+        checksum/config: d2559057f2a1ba9bbfb55a660714de0e0c8edb63982efd67860f2bda8fb5fe46
       labels:
         app.kubernetes.io/name: opentelemetry-collector
         app.kubernetes.io/instance: example
@@ -40,7 +40,7 @@ spec:
             runAsUser: 0
             runAsGroup: 0
             privileged: true
-          image: "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.166.0"
+          image: "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.167.0"
           imagePullPolicy: IfNotPresent
           ports:
             - name: otlp

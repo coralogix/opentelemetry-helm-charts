@@ -2,6 +2,11 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.0 / 2026-12-15
+
+- [Feat] Bump the OpenTelemetry Collector image to v0.167.0.
+- [Feat] Upgrade Supervisor-based images to v0.22.0.
+
 ### v0.144.4 / 2026-12-14
 
 - [Change] `presets.dbMonitoring.postgresql`: each target now has small ingest pipelines that tag the target and forward to one shared pipeline per kind (metrics, queries, activity, plans, catalog) through `forward` connectors: `forward/db_monitoring_postgresql` carries metrics and query logs, and `forward/db_monitoring_postgresql_<kind>` carries activity, plans and catalog. The shared processors (semconv, prepare, redaction, cleanup) run once for all targets instead of once per target. RDS plans keep their own pipeline.

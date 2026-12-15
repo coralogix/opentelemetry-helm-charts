@@ -6,10 +6,10 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.144.4
+    helm.sh/chart: opentelemetry-collector-0.145.0
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
-    app.kubernetes.io/version: "0.166.0"
+    app.kubernetes.io/version: "0.167.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   selector:
@@ -22,7 +22,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 417076472bfc987f03a17a4c80382c00d34094ebfe0e176e311c28e40193ed37
+        checksum/config: 557eadadb5599cd09e9696113c157ce281d89e8215979e550d375418cd4085c4
       labels:
         app.kubernetes.io/name: opentelemetry-collector
         app.kubernetes.io/instance: example
@@ -40,7 +40,7 @@ spec:
             runAsUser: 0
             runAsGroup: 0
             privileged: true
-          image: "cgx.jfrog.io/coralogix-docker-images/coralogix-otel-supervised-ebpf-profiler:0.21.0"
+          image: "cgx.jfrog.io/coralogix-docker-images/coralogix-otel-supervised-ebpf-profiler:0.22.0"
           imagePullPolicy: IfNotPresent
           ports:
             - name: otlp

@@ -6,10 +6,10 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.144.4
+    helm.sh/chart: opentelemetry-collector-0.145.0
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
-    app.kubernetes.io/version: "0.166.0"
+    app.kubernetes.io/version: "0.167.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   replicas: 1
@@ -24,7 +24,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: ac31bc8669f60217ef6c53ac2b3e59b4611a129a21644cbb9dac84c12a6d8792
+        checksum/config: 7aa1456614d60c5fa35ce8b0a62b207968837fbf31c8fecdde21c6cb947eb7bc
         
       labels:
         app.kubernetes.io/name: opentelemetry-collector
@@ -43,7 +43,7 @@ spec:
             - --config=/conf/relay.yaml
           securityContext:
             {}
-          image: "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.166.0"
+          image: "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.167.0"
           imagePullPolicy: IfNotPresent
           ports:
             - name: otlp
