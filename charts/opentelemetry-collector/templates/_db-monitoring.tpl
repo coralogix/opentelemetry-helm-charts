@@ -17,7 +17,6 @@
     "topQueries" (dict "enabled" true)
     "queryPlans" (dict "enabled" true "topFunction" "otel.explain_top" "runningFunction" "otel.explain_running")
     "catalog" (dict "enabled" true)
-    "rdsLogs" (dict "enabled" false)
 }}
 {{- range $target := $root.Values.presets.dbMonitoring.postgresql }}
 {{- if hasKey $names $target.name }}
@@ -25,14 +24,14 @@
 {{- end }}
 {{- $_ := set $names $target.name true }}
 {{- $target = mustMergeOverwrite (deepCopy $defaults) (deepCopy $target) }}
-{{- $queryLogs := or $target.querySamples.enabled $target.activitySnapshots.enabled $target.topQueries.enabled $target.queryPlans.enabled $target.rdsLogs.enabled }}
+{{- $queryLogs := or $target.querySamples.enabled $target.activitySnapshots.enabled $target.topQueries.enabled $target.queryPlans.enabled }}
 {{- if not (or $target.metrics.enabled $queryLogs $target.catalog.enabled) }}
 {{- continue }}
 {{- end }}
 {{- $resourceAttributes := $target.resourceAttributes | default dict }}
 {{- $endpoint := trimSuffix "." (lower $target.host) }}
 {{- $lookup := include "opentelemetry-collector.dbMonitoringAwsEndpoint" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
-{{- $rds := or $target.rdsLogs.enabled (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
+{{- $rds := or (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
 {{- if $rds }}
 {{- $resourceAttributes = mustMergeOverwrite (include "opentelemetry-collector.dbMonitoringAwsResource" $lookup | fromYaml) $resourceAttributes }}
 {{- end }}
@@ -146,9 +145,9 @@
 {{- if hasKey $target "excludeUsers" }}
 {{- $users = $target.excludeUsers }}
 {{- end }}
-{{- /* Activity SQL excludes these users itself, and plan records carry no user; the rest need a filter. */}}
+{{- /* Activity SQL excludes these users itself, and plan records carry no user; query samples and top queries need a filter. */}}
 {{- $ownQueries := list $identity }}
-{{- if and $users (or $target.querySamples.enabled $target.topQueries.enabled $target.rdsLogs.enabled) }}
+{{- if and $users (or $target.querySamples.enabled $target.topQueries.enabled) }}
 {{- $conditions := list }}
 {{- range $user := uniq $users }}
 {{- $conditions = append $conditions (printf "attributes[\"postgresql.rolname\"] == %s" (toJson $user)) }}
@@ -237,26 +236,6 @@
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_plans" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity) "exporters" (list $forward)) }}
 {{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_plans" (dict "receivers" (list $forward) "processors" (list $semconv $prepare $redact $restore "resource/db_monitoring_statements") "exporters" $exporters) }}
-{{- end }}
-{{- if $target.rdsLogs.enabled }}
-{{- $receiver := printf "aws_cloudwatch/%s_rds_logs" $id }}
-{{- $region := required (printf "dbMonitoring.postgresql %q: rdsLogs.region is required without auth.aws_iam.region" $target.name) (coalesce $target.rdsLogs.region (dig "aws_iam" "region" "" $target.auth)) }}
-{{- $logGroup := $target.rdsLogs.logGroup | default (printf "/aws/rds/instance/%s/postgresql" $target.name) }}
-{{- $group := dict }}
-{{- with $target.rdsLogs.logStreams }}
-{{- $_ := set $group "names" . }}
-{{- end }}
-{{- $logs := dict
-    "poll_interval" ($target.rdsLogs.pollInterval | default "30s")
-    "initial_lookback" ($target.rdsLogs.initialLookback | default "1m")
-    "groups" (dict "named" (dict $logGroup $group)) }}
-{{- $_ := set $generated.receivers $receiver (dict "region" $region "logs" $logs) }}
-{{- $transform := "transform/db_monitoring_rds_plans" }}
-{{- $filter := "filter/db_monitoring_rds_plans" }}
-{{- $_ := set $generated.processors $transform $postgresql.processors.rdsPlans }}
-{{- $_ := set $generated.processors $filter (dict "error_mode" "ignore" "logs" (dict "log_record" (list "attributes[\"postgresql.query_plan\"] == nil"))) }}
-{{- $processors := concat (list "memory_limiter" $transform $filter) $ownQueries (list $semconv "resource/db_monitoring_statements") }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_rds_plans" $id) (dict "receivers" (list $receiver) "processors" $processors "exporters" $exporters) }}
 {{- end }}
 {{- end }}
 {{- if $target.catalog.enabled }}

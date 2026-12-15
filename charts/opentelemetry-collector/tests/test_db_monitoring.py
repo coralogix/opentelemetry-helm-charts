@@ -188,8 +188,7 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertEqual(config["receivers"][f"sql_query/{PREFIX}orders_health"]["host"], item["host"])
 
     def test_database_pipelines_share_exporters_and_tag_resources(self):
-        configured = values(target(rdsLogs={"enabled": True, "region": "eu-west-1"},
-                                   resourceAttributes={"cx.source.integration.type": "incorrect"}))
+        configured = values(target(resourceAttributes={"cx.source.integration.type": "incorrect"}))
         configured["presets"]["otlpReceiver"] = {"enabled": False}
         configured["presets"]["coralogixExporter"] = {
             "enabled": True, "domain": "example.com", "privateKey": "${env:CX_KEY}",
@@ -197,7 +196,7 @@ class DbMonitoringTests(unittest.TestCase):
         }
         config = render(configured)
         for suffix, expected in [("queries", "db-statements"), ("plans", "db-statements"),
-                                 ("activity", "db-activity"), ("rds_plans", "db-statements")]:
+                                 ("activity", "db-activity")]:
             pipeline = flow(config, f"logs/{PREFIX}orders_{suffix}")
             self.assertCountEqual(pipeline["exporters"], ["debug", "coralogix", "coralogix/secondary"])
             processor = f"resource/db_monitoring_{'activity' if suffix == 'activity' else 'statements'}"
@@ -220,11 +219,10 @@ class DbMonitoringTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
     def test_collector_sets_integration_type_on_resources(self):
         for suffix, expected in [("queries", "db-statements"), ("plans", "db-statements"),
-                                 ("activity", "db-activity"), ("rds_plans", "db-statements"),
+                                 ("activity", "db-activity"),
                                  ("catalog", "incorrect")]:
             with self.subTest(pipeline=suffix):
-                config = render(values(target(rdsLogs={"enabled": True, "region": "eu-west-1"},
-                                              resourceAttributes={"cx.source.integration.type": "incorrect"})))
+                config = render(values(target(resourceAttributes={"cx.source.integration.type": "incorrect"})))
                 pipeline = flow(config, f"logs/{PREFIX}orders_{suffix}")
                 # Exercise identity and integration processors without the unrelated parsing transforms.
                 pipeline["processors"] = [p for p in pipeline["processors"] if p.startswith("resource/")]
@@ -629,41 +627,18 @@ class DbMonitoringTests(unittest.TestCase):
         self.assertEqual(config["service"]["pipelines"]["logs"]["receivers"], ["file_log/application"])
         self.assertIn(f"logs/{PREFIX}orders_queries", config["service"]["pipelines"])
 
-    def test_rds_logs_read_only_configured_groups_and_streams(self):
-        instance = "/aws/rds/instance/inventory/postgresql"
-        cluster = "/aws/rds/cluster/billing/postgresql"
-        inventory = target(
-            "inventory", auth={"aws_iam": {"region": "us-east-1"}}, metrics={"enabled": False},
-            querySamples={"enabled": False}, topQueries={"enabled": False}, queryPlans={"enabled": False},
-            catalog={"enabled": False}, activitySnapshots={"enabled": False},
-            rdsLogs={"enabled": True},
-        )
-        billing = target(
-            "billing", querySamples={"enabled": True}, excludeUsers=["migrator"],
-            rdsLogs={"enabled": True, "region": "us-west-2", "logGroup": cluster,
-                     "logStreams": ["billing-reader"], "pollInterval": "15s", "initialLookback": "2m"},
-        )
-        configured = values(target(), inventory, billing)
-        configured["presets"]["otlpReceiver"] = {"enabled": False}
-        configured["presets"]["coralogixExporter"] = {"enabled": True, "domain": "example.com"}
-        config = render(configured)
-        receivers = {key: entry for key, entry in config["receivers"].items() if key.startswith("aws_cloudwatch/")}
-        self.assertEqual(receivers, {
-            f"aws_cloudwatch/{PREFIX}inventory_rds_logs": {"region": "us-east-1", "logs": {
-                "poll_interval": "30s", "initial_lookback": "1m", "groups": {"named": {instance: {}}},
-            }},
-            f"aws_cloudwatch/{PREFIX}billing_rds_logs": {"region": "us-west-2", "logs": {
-                "poll_interval": "15s", "initial_lookback": "2m",
-                "groups": {"named": {cluster: {"names": ["billing-reader"]}}},
-            }},
-        })
-        self.assertNotIn("aws_iam_db_auth/us-east-1", config["extensions"])
-        pipelines = config["service"]["pipelines"]
-        plans = flow(config, f"logs/{PREFIX}billing_rds_plans")
-        queries = flow(config, f"logs/{PREFIX}billing_queries")
-        self.assertEqual(plans["exporters"], queries["exporters"])
-        self.assertIn("coralogix", plans["exporters"])
-        self.assertIn(f"filter/{PREFIX}billing_own_queries", plans["processors"])
+    def test_rds_target_keeps_database_pipelines_without_cloudwatch(self):
+        item = target(auth={"aws_iam": {"region": "us-east-1"}})
+        item["host"] = "orders.abcdefghijkl.us-east-1.rds.amazonaws.com"
+        config = render(values(item))
+        self.assertIn("aws_iam_db_auth/us-east-1", config["extensions"])
+        self.assertFalse(any(name.startswith("aws_cloudwatch/") for name in config["receivers"]))
+        self.assertFalse(any("rds_plans" in name for name in config["service"]["pipelines"]))
+        self.assertIn(f"logs/{PREFIX}orders_plans", config["service"]["pipelines"])
+        self.assertIn(f"metrics/{PREFIX}orders", config["service"]["pipelines"])
+        attrs = {a["key"]: a["value"] for a in config["processors"][f"resource/{PREFIX}orders"]["attributes"]}
+        self.assertEqual(attrs["cloud.platform"], "aws_rds")
+        self.assertEqual(attrs["aws.rds.db_instance_identifier"], "orders")
 
     def test_invalid_targets_fail_before_deploy(self):
         cases = [values(target(), target())]
@@ -682,7 +657,6 @@ class DbMonitoringTests(unittest.TestCase):
             del item[field]
             cases.append(values(item))
         cases.append(values(target(auth={"aws_iam": {"region": "us-east-1"}}, tls={"insecure": True})))
-        cases.append(values(target(rdsLogs={"enabled": True})))
         for configured in cases:
             with self.subTest(configured=configured), self.assertRaises(ValueError):
                 render(configured)
@@ -1008,62 +982,6 @@ WITH pg_stat_activity(backend_type, datname, usename, state) AS (VALUES
             "3": "SELECT order2 FROM orders",
         })
 
-    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
-    def test_collector_extracts_and_sanitizes_rds_plans(self):
-        config = render(values(target(metrics={"enabled": False}, rdsLogs={
-            "enabled": True, "region": "us-east-1",
-        })))
-        pipeline = flow(config, f"logs/{PREFIX}orders_rds_plans")
-
-        def message(user, query_id, extra="", query="SELECT secret"):
-            plan = json.dumps({
-                "Query Identifier": query_id,
-                "Query Text": query,
-                "Query Parameters": "$1 = 'secret'",
-                "Plan": {"Node Type": "Seq Scan", "Alias": "someone's table", "Filter": "(email = 'secret'::text)"},
-            }, indent=2)
-            return f"2026-11-25 12:00:00 UTC:2001:db8::1(9000):{user}@orders:[123]:{extra}LOG:  duration: 12.5 ms  plan:\n{plan}"
-
-        extended = "16:00000:2026-11-25 11:00:00 UTC:SELECT:1:abc.123:db-client:"
-        inputs = [{"message": line} for line in [
-            message("application", -9223372036854775807),
-            message("application", 42, extended, f"SELECT 1 /*traceparent='{TRACEPARENT}'*/"),
-            message("monitor", 43),
-            message("rdsadmin", 44),
-            message("application", 0),
-            message("application", 45)[:-3],
-            "2026-11-25 12:00:00 UTC:LOG: ordinary PostgreSQL message",
-        ]]
-        records = collect_logs(config, pipeline, inputs, [
-            {"type": "json_parser", "parse_to": "attributes"},
-            {"type": "move", "from": "attributes.message", "to": "body"},
-        ])
-        self.assertEqual(len(records), 2)
-        ids = set()
-        for record in records:
-            self.assertEqual(record["eventName"], "db.server.query_plan")
-            self.assertEqual(record["body"]["stringValue"], "auto_explain plan")
-            attributes = {a["key"]: next(iter(a["value"].values())) for a in record["attributes"]}
-            self.assertEqual(attributes["event.name"], "db.server.query_plan")
-            self.assertEqual(attributes["db.plan.source"], "auto_explain")
-            self.assertEqual(attributes["db.query.duration_ms"], 12.5)
-            self.assertEqual(attributes["db.namespace"], "orders")
-            self.assertEqual(attributes["client.address"], "2001:db8::1")
-            self.assertNotIn("db.query.plan", attributes)
-            self.assertNotIn("dbm.traceparent", attributes)
-            query_id = int(attributes["postgresql.queryid"])
-            ids.add(query_id)
-            self.assertEqual(json.loads(attributes["postgresql.query_plan"]), {
-                "Query Identifier": query_id,
-                "Plan": {"Node Type": "Seq Scan", "Alias": "someone's table", "Filter": "(email = '?'::text)"},
-            })
-            if query_id == 42:
-                self.assertEqual(attributes["postgresql.application_name"], "db-client")
-                self.assertEqual(attributes["trace.id"], TRACE_ID)
-                self.assertEqual(attributes["span.id"], SPAN_ID)
-            else:
-                self.assertNotIn("trace.id", attributes)
-        self.assertEqual(ids, {-9223372036854775807, 42})
 
 
 if __name__ == "__main__":
