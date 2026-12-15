@@ -363,42 +363,22 @@ resourceAttributes:
   cloud.region: us-east-1
 ```
 
-**Actual plans from RDS logs.** Enable `rdsLogs` on a target to collect actual query
-plans from its CloudWatch PostgreSQL log group. The receiver reads JSON `auto_explain`
-plans with a query ID and applies the target's user exclusions.
-
-1. Configure PostgreSQL log exports and `auto_explain.log_format = json` on the database.
-   See the [RDS log export guide](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_LogAccess.Concepts.PostgreSQL.html).
-2. Give the collector's AWS identity `logs:FilterLogEvents` on the log group.
-3. Enable it on the target:
-
-   ```yaml
-   # Settings on a PostgreSQL target
-   rdsLogs:
-     enabled: true
-   ```
-
-| Setting | Default |
-| --- | --- |
-| `rdsLogs.logGroup` | `/aws/rds/instance/<name>/postgresql`, where `name` is the target name. Set it if the RDS instance identifier differs from the target name, or for an Aurora cluster log group. |
-| `rdsLogs.region` | `auth.aws_iam.region`. Set it for a password-authenticated target. |
-| `rdsLogs.pollInterval` | `30s` |
-| `rdsLogs.initialLookback` | `1m` |
-| `rdsLogs.logStreams` | All streams. For an Aurora cluster log group, list the streams of the instances this target represents. |
-
-This pipeline exports plan events to the same destinations as query samples and top queries.
+**RDS logs.** Configure the separate CloudWatch integration to send RDS logs,
+including `auto_explain` output. The DB monitoring preset no longer reads CloudWatch
+logs or extracts plans from them. Verify the separate integration's handling of
+`auto_explain` for your requirements. SQL-based estimated plans remain available.
 
 ##### Filtering users and databases
 
-- **Users.** By default, the preset filters out query events, activity snapshots, and RDS
-  plan logs for the target login, `otel`, `rdsadmin`, and `otel_catalog`. Set
+- **Users.** By default, the preset filters out query events and activity snapshots
+  for the target login, `otel`, `rdsadmin`, and `otel_catalog`. Set
   `excludeUsers` to replace the list, or `excludeUsers: []` to turn user filtering off.
   The filter runs after collection, so those users can still count toward the receiver's
   query limits.
 - **Databases.** Set `excludeDatabases` to exclude logical databases from native metrics,
   top queries, native samples, and per-database table and schema receivers. The default
-  excludes `rdsadmin` for targets with an RDS endpoint, IAM database auth, RDS log
-  collection, or `cloud.platform: aws_rds`. Set `excludeDatabases: []` to clear it.
+  excludes `rdsadmin` for targets with an RDS endpoint, IAM database auth, or
+  `cloud.platform: aws_rds`. Set `excludeDatabases: []` to clear it.
 
 ##### Catalog
 
@@ -416,10 +396,13 @@ Schemas from different databases remain separate, even when their definitions ma
   pipelines inherit their exporters, the chart removes pipelines without receivers or
   exporters. This keeps the DB pipelines and any collector self metrics without an
   unused OTLP receiver.
-- For each Coralogix destination, the preset sends query samples, top queries, and
-  plans to subsystem `postgresql-slow-queries`. It sends catalog events with application
-  `resource`, subsystem `catalog`, and the metadata ingress header. Other exporters
-  receive both kinds of events as logs.
+- Activity records carry the resource attribute `cx.source.integration.type: db-activity`.
+  Query samples, top queries, and SQL-based estimated plans carry
+  `cx.source.integration.type: db-statements`. They share the configured log exporters
+  and their queues. The catalog pipeline does not set or remove this attribute, so
+  any existing value is preserved. Catalog events use application `resource`, subsystem
+  `catalog`, and the metadata ingress header for Coralogix.
+  Other configured exporters receive catalog events as logs.
 - Query events use `event.name` and `postgresql.queryid`. Plan events carry the plan in
   `postgresql.query_plan`, with `db.plan.source`, `db.namespace`, and `db.query.text`.
   Top query events carry no plan. Sample events with SQLCommenter trace context include

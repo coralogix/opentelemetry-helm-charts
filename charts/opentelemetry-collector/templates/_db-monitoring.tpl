@@ -4,6 +4,7 @@
 {{- $config := .config }}
 {{- $generated := dict "receivers" dict "processors" dict "exporters" dict "connectors" dict "extensions" dict "service" (dict "pipelines" dict) }}
 {{- $names := dict }}
+{{- $resourceProcessors := dict "logs" false }}
 {{- $postgresql := $root.Files.Get "config/db-monitoring/postgresql.yaml" | fromYaml }}
 {{- $defaults := dict
     "port" 5432
@@ -16,7 +17,6 @@
     "topQueries" (dict "enabled" true)
     "queryPlans" (dict "enabled" true "topFunction" "otel.explain_top" "runningFunction" "otel.explain_running")
     "catalog" (dict "enabled" true)
-    "rdsLogs" (dict "enabled" false)
 }}
 {{- range $target := $root.Values.presets.dbMonitoring.postgresql }}
 {{- if hasKey $names $target.name }}
@@ -24,14 +24,14 @@
 {{- end }}
 {{- $_ := set $names $target.name true }}
 {{- $target = mustMergeOverwrite (deepCopy $defaults) (deepCopy $target) }}
-{{- $queryLogs := or $target.querySamples.enabled $target.activitySnapshots.enabled $target.topQueries.enabled $target.queryPlans.enabled $target.rdsLogs.enabled }}
+{{- $queryLogs := or $target.querySamples.enabled $target.activitySnapshots.enabled $target.topQueries.enabled $target.queryPlans.enabled }}
 {{- if not (or $target.metrics.enabled $queryLogs $target.catalog.enabled) }}
 {{- continue }}
 {{- end }}
 {{- $resourceAttributes := $target.resourceAttributes | default dict }}
 {{- $endpoint := trimSuffix "." (lower $target.host) }}
 {{- $lookup := include "opentelemetry-collector.dbMonitoringAwsEndpoint" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
-{{- $rds := or $target.rdsLogs.enabled (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
+{{- $rds := or (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
 {{- if $rds }}
 {{- $resourceAttributes = mustMergeOverwrite (include "opentelemetry-collector.dbMonitoringAwsResource" $lookup | fromYaml) $resourceAttributes }}
 {{- end }}
@@ -145,9 +145,9 @@
 {{- if hasKey $target "excludeUsers" }}
 {{- $users = $target.excludeUsers }}
 {{- end }}
-{{- /* Activity SQL excludes these users itself, and plan records carry no user; the rest need a filter. */}}
+{{- /* Activity SQL excludes these users itself, and plan records carry no user; query samples and top queries need a filter. */}}
 {{- $ownQueries := list $identity }}
-{{- if and $users (or $target.querySamples.enabled $target.topQueries.enabled $target.rdsLogs.enabled) }}
+{{- if and $users (or $target.querySamples.enabled $target.topQueries.enabled) }}
 {{- $conditions := list }}
 {{- range $user := uniq $users }}
 {{- $conditions = append $conditions (printf "attributes[\"postgresql.rolname\"] == %s" (toJson $user)) }}
@@ -158,7 +158,8 @@
 {{- $ownQueries = list $filter $identity }}
 {{- end }}
 {{- /* Per-target pipelines filter and tag; shared pipelines behind forward connectors run the rest once. */}}
-{{- $exporters := include "opentelemetry-collector.dbMonitoringExporters" (dict "config" $config "generated" $generated.exporters "kind" "queries") | fromYamlArray }}
+{{- $exporters := (required "dbMonitoring logs requires config.service.pipelines.logs" $config.service.pipelines.logs).exporters }}
+{{- $_ := set $resourceProcessors "logs" true }}
 {{- if or $target.querySamples.enabled $target.topQueries.enabled }}
 {{- $receiver := printf "postgresql/%s_queries" $id }}
 {{- $receivers := list $receiver }}
@@ -180,7 +181,7 @@
 {{- $forward := "forward/db_monitoring_postgresql" }}
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_queries" $id) (dict "receivers" $receivers "processors" (concat (list "memory_limiter") $ownQueries) "exporters" (list $forward)) }}
-{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_queries" (dict "receivers" (list $forward) "processors" (list $semconv) "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_queries" (dict "receivers" (list $forward) "processors" (list $semconv "resource/db_monitoring_statements") "exporters" $exporters) }}
 {{- end }}
 {{- if $target.activitySnapshots.enabled }}
 {{- $receiver := printf "sql_query/%s_activity" $id }}
@@ -203,7 +204,7 @@
 {{- $forward := "forward/db_monitoring_postgresql_activity" }}
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_activity" $id) (dict "receivers" (list $receiver) "processors" (list "memory_limiter" $identity) "exporters" (list $forward)) }}
-{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_activity" (dict "receivers" (list $forward) "processors" (list $prepare $redact $clean $semconv) "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_activity" (dict "receivers" (list $forward) "processors" (list $prepare $redact $clean $semconv "resource/db_monitoring_activity") "exporters" $exporters) }}
 {{- end }}
 {{- if $target.queryPlans.enabled }}
 {{- $receivers := list }}
@@ -234,27 +235,7 @@
 {{- $forward := "forward/db_monitoring_postgresql_plans" }}
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_plans" $id) (dict "receivers" $receivers "processors" (list "memory_limiter" $identity) "exporters" (list $forward)) }}
-{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_plans" (dict "receivers" (list $forward) "processors" (list $semconv $prepare $redact $restore) "exporters" $exporters) }}
-{{- end }}
-{{- if $target.rdsLogs.enabled }}
-{{- $receiver := printf "aws_cloudwatch/%s_rds_logs" $id }}
-{{- $region := required (printf "dbMonitoring.postgresql %q: rdsLogs.region is required without auth.aws_iam.region" $target.name) (coalesce $target.rdsLogs.region (dig "aws_iam" "region" "" $target.auth)) }}
-{{- $logGroup := $target.rdsLogs.logGroup | default (printf "/aws/rds/instance/%s/postgresql" $target.name) }}
-{{- $group := dict }}
-{{- with $target.rdsLogs.logStreams }}
-{{- $_ := set $group "names" . }}
-{{- end }}
-{{- $logs := dict
-    "poll_interval" ($target.rdsLogs.pollInterval | default "30s")
-    "initial_lookback" ($target.rdsLogs.initialLookback | default "1m")
-    "groups" (dict "named" (dict $logGroup $group)) }}
-{{- $_ := set $generated.receivers $receiver (dict "region" $region "logs" $logs) }}
-{{- $transform := "transform/db_monitoring_rds_plans" }}
-{{- $filter := "filter/db_monitoring_rds_plans" }}
-{{- $_ := set $generated.processors $transform $postgresql.processors.rdsPlans }}
-{{- $_ := set $generated.processors $filter (dict "error_mode" "ignore" "logs" (dict "log_record" (list "attributes[\"postgresql.query_plan\"] == nil"))) }}
-{{- $processors := concat (list "memory_limiter" $transform $filter) $ownQueries (list $semconv) }}
-{{- $_ := set $generated.service.pipelines (printf "logs/%s_rds_plans" $id) (dict "receivers" (list $receiver) "processors" $processors "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_plans" (dict "receivers" (list $forward) "processors" (list $semconv $prepare $redact $restore "resource/db_monitoring_statements") "exporters" $exporters) }}
 {{- end }}
 {{- end }}
 {{- if $target.catalog.enabled }}
@@ -299,30 +280,34 @@
 {{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_catalog" (dict "receivers" (list $forward) "processors" (list $catalog) "exporters" $exporters) }}
 {{- end }}
 {{- end }}
+{{- if $resourceProcessors.logs }}
+{{- $processors := include "opentelemetry-collector.dbMonitoringResourceProcessors" $resourceProcessors | fromYaml }}
+{{- $_ := mustMergeOverwrite $generated.processors $processors }}
+{{- end }}
 {{- $iamExtensions := keys $generated.extensions | sortAlpha }}
 {{- if not $generated.connectors }}
 {{- $_ := unset $generated "connectors" }}
 {{- end }}
-{{- $databasePipelines := keys $generated.service.pipelines }}
 {{- $result := mustMergeOverwrite $generated $config }}
-{{- range $pipeline := $databasePipelines }}
-{{- $signal := first (splitList "/" $pipeline) }}
-{{- range (get $result.service.pipelines $pipeline | default dict).exporters }}
-{{- $type := first (splitList "/" .) }}
-{{- $settings := get $result.exporters . | default dict }}
-{{- $headers := dict "headers" (dict "cx-source-integration-type" "infra-monitoring-db") }}
-{{- if eq $type "coralogix" }}
-{{- /* Explicit signal endpoints bypass domain settings. */}}
-{{- $_ := set $result.exporters . (mustMergeOverwrite $settings (dict "domain_settings" $headers $signal (deepCopy $headers))) }}
-{{- else if or (has $type (list "otlp" "otlp_grpc" "otlphttp" "otlp_http")) (kindIs "map" (get $settings "headers")) }}
-{{- $_ := set $result.exporters . (mustMergeOverwrite $settings $headers) }}
-{{- end }}
-{{- end }}
-{{- end }}
 {{- if $iamExtensions }}
 {{- $_ := set $result.service "extensions" (concat ($result.service.extensions | default list) $iamExtensions | uniq) }}
 {{- end }}
 {{- $result | toYaml }}
+{{- end }}
+
+{{- define "opentelemetry-collector.dbMonitoringResourceProcessors" -}}
+{{- if .logs }}
+resource/db_monitoring_statements:
+  attributes:
+    - key: cx.source.integration.type
+      value: db-statements
+      action: upsert
+resource/db_monitoring_activity:
+  attributes:
+    - key: cx.source.integration.type
+      value: db-activity
+      action: upsert
+{{- end }}
 {{- end }}
 
 {{- /* Parse an RDS endpoint of an IAM target: region, and the instance or cluster ID its first label names. */}}
@@ -364,12 +349,8 @@ aws.rds.db_cluster_identifier: {{ . | quote }}
 {{- $name := printf "coralogix/%s_db_monitoring_%s" (last (splitList "/" $exporter)) $.kind }}
 {{- $settings := deepCopy (index $.config.exporters $exporter) }}
 {{- $_ := set $settings "subsystem_name_attributes" list }}
-{{- if eq $.kind "catalog" }}
 {{- $settings = mustMergeOverwrite $settings (dict "application_name" "resource" "subsystem_name" "catalog" "logs" (dict "headers" (dict "x-coralogix-ingress" "metadata-as-otlp-logs/v1"))) }}
 {{- $_ := set $settings "application_name_attributes" list }}
-{{- else }}
-{{- $_ := set $settings "subsystem_name" "postgresql-slow-queries" }}
-{{- end }}
 {{- $_ := set $.generated $name $settings }}
 {{- $exporters = append $exporters $name }}
 {{- else }}

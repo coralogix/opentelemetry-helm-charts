@@ -90,10 +90,6 @@ presets:
 config:
   exporters:
     debug: null
-    coralogix:
-      domain_settings:
-        headers:
-          cx-source-integration-type: infra-monitoring-db
   receivers:
     # Receiver options without a preset setting: override the generated receiver
     # by name. These values win over the preset defaults. Query samples and top

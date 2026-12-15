@@ -174,12 +174,6 @@ presets:
     #   collectionInterval: 5m           # Optional override for metrics and native samples.
     #   excludeUsers: [otel, rdsadmin, otel_catalog]  # Replaces default exclusions.
     #   excludeDatabases: [rdsadmin]    # Default on RDS and Aurora.
-    #   rdsLogs:
-    #     enabled: false
-    #     logGroup: /aws/rds/instance/orders-db/postgresql # Override if the RDS identifier differs from name.
-    #     region: us-east-1              # Defaults to auth.aws_iam.region.
-    #     pollInterval: 30s
-    #     initialLookback: 1m
     #   receivers:                      # Each accepts collectionInterval, initialDelay and timeout.
     #     performance: {collectionInterval: 60s}
     #     health: {collectionInterval: 60s}

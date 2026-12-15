@@ -51,8 +51,6 @@ presets:
         # Stable target ID and fallback for catalog records.
         instanceId: inventory
         connectDatabase: inventory
-        rdsLogs:
-          enabled: true
         tls:
           ca_file: /etc/rds-certs/global-bundle.pem
         resourceAttributes:
@@ -64,10 +62,6 @@ presets:
 config:
   exporters:
     debug: null
-    coralogix:
-      domain_settings:
-        headers:
-          cx-source-integration-type: infra-monitoring-db
   service:
     pipelines:
       logs:

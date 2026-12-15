@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.145.0
+    helm.sh/chart: opentelemetry-collector-0.145.1
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.167.0"
@@ -26,8 +26,6 @@ data:
         - service.namespace
         domain: coralogix.com
         domain_settings:
-          headers:
-            cx-source-integration-type: infra-monitoring-db
           keepalive:
             enabled: true
             permit_without_stream: false
@@ -39,7 +37,6 @@ data:
         metrics:
           headers:
             X-Coralogix-Distribution: helm-otel-integration/
-            cx-source-integration-type: infra-monitoring-db
         private_key: ${env:CORALOGIX_PRIVATE_KEY}
         profiles:
           headers:
@@ -71,8 +68,6 @@ data:
         application_name_attributes: []
         domain: coralogix.com
         domain_settings:
-          headers:
-            cx-source-integration-type: infra-monitoring-db
           keepalive:
             enabled: true
             permit_without_stream: false
@@ -81,7 +76,6 @@ data:
         logs:
           headers:
             X-Coralogix-Distribution: helm-otel-integration/
-            cx-source-integration-type: infra-monitoring-db
             x-coralogix-ingress: metadata-as-otlp-logs/v1
         metrics:
           headers:
@@ -102,48 +96,6 @@ data:
           queue_size: 209715200
           sizer: bytes
         subsystem_name: catalog
-        subsystem_name_attributes: []
-        timeout: 30s
-        traces:
-          headers:
-            X-Coralogix-Distribution: helm-otel-integration/
-      coralogix/coralogix_db_monitoring_queries:
-        application_name: db-monitoring
-        application_name_attributes:
-        - k8s.namespace.name
-        - service.namespace
-        domain: coralogix.com
-        domain_settings:
-          headers:
-            cx-source-integration-type: infra-monitoring-db
-          keepalive:
-            enabled: true
-            permit_without_stream: false
-            time: 30s
-            timeout: 10s
-        logs:
-          headers:
-            X-Coralogix-Distribution: helm-otel-integration/
-            cx-source-integration-type: infra-monitoring-db
-        metrics:
-          headers:
-            X-Coralogix-Distribution: helm-otel-integration/
-        private_key: ${env:CORALOGIX_PRIVATE_KEY}
-        profiles:
-          headers:
-            X-Coralogix-Distribution: helm-otel-integration/
-            x-coralogix-ingress: otlp/v1.10.0
-        sending_queue:
-          batch:
-            flush_timeout: 250ms
-            max_size: 2097152
-            min_size: 1048576
-            sizer: bytes
-          enabled: true
-          num_consumers: 20
-          queue_size: 209715200
-          sizer: bytes
-        subsystem_name: postgresql-slow-queries
         subsystem_name_attributes: []
         timeout: 30s
         traces:
@@ -179,11 +131,6 @@ data:
           - attributes["user.name"] == "rdsadmin"
           - attributes["postgresql.rolname"] == "otel_catalog"
           - attributes["user.name"] == "otel_catalog"
-      filter/db_monitoring_rds_plans:
-        error_mode: ignore
-        logs:
-          log_record:
-          - attributes["postgresql.query_plan"] == nil
       memory_limiter:
         check_interval: 5s
         limit_percentage: 80
@@ -204,6 +151,11 @@ data:
             - db.query.text
             enabled: true
         summary: silent
+      resource/db_monitoring_activity:
+        attributes:
+        - action: upsert
+          key: cx.source.integration.type
+          value: db-activity
       resource/db_monitoring_postgresql_inventory:
         attributes:
         - action: upsert
@@ -264,6 +216,11 @@ data:
         - action: upsert
           key: server.port
           value: 5432
+      resource/db_monitoring_statements:
+        attributes:
+        - action: upsert
+          key: cx.source.integration.type
+          value: db-statements
       transform/db_monitoring_activity:
         log_statements:
         - context: log
@@ -461,50 +418,6 @@ data:
             body == "db.schema" and attributes["datname"] == "orders"
           - set(attributes["otel.entity.interval"], Milliseconds(Duration("30m"))) where
             body == "db.schema" and attributes["datname"] == "billing"
-      transform/db_monitoring_rds_plans:
-        error_mode: ignore
-        log_statements:
-        - context: log
-          statements:
-          - 'merge_maps(cache, ExtractPatterns(body, "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?
-            \\w+:(?P<client>[^()]*?)(?:\\(\\d+\\))?:(?P<user>[^@:]*)@(?P<db>[^:]*):\\[\\d+\\]:(?:\\d+:[0-9A-Z]{5}:\\d{4}-\\d\\d-\\d\\d
-            \\d\\d:\\d\\d:\\d\\d \\w+:[^:]*:\\d+:[0-9a-f]+\\.[0-9a-f]+:(?:(?P<app>.*?):)?)?LOG:\\s+duration:
-            (?P<duration>[0-9.]+) ms\\s+plan:\\s*(?P<plan>\\{[\\s\\S]*\\})\\s*$"), "upsert")
-            where IsString(body)'
-          - set(cache["decoded"], ParseJSON(cache["plan"])) where cache["plan"] != nil
-          - merge_maps(cache, ExtractPatterns(cache["plan"], "\"Query Identifier\"\\s*:\\s*(?P<queryid>-?[1-9]\\d*)\\s*[,}]"),
-            "upsert") where cache["decoded"] != nil and IsMap(cache["decoded"]["Plan"])
-            and cache["decoded"]["Query Identifier"] != nil
-          - set(cache["decoded"]["Query Identifier"], Int(cache["queryid"])) where cache["queryid"]
-            != nil
-          - merge_maps(cache, ExtractPatterns(cache["decoded"]["Query Text"], "/\\*[^*]*\\btraceparent\\s*=\\s*'(?P<traceparent>00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2})'[^*]*\\*/\\s*;?\\s*$"),
-            "upsert") where cache["queryid"] != nil and IsString(cache["decoded"]["Query
-            Text"])
-          - delete_key(cache["decoded"], "Query Text") where cache["queryid"] != nil
-          - delete_key(cache["decoded"], "Query Parameters") where cache["queryid"] !=
-            nil
-          - set(cache["sanitized"], String(cache["decoded"])) where cache["queryid"] !=
-            nil and IsInt(cache["decoded"]["Query Identifier"])
-          - replace_pattern(cache["sanitized"], "'(?:[^'\"\\\\]|\\\\.|'')*'", "'?'") where
-            cache["sanitized"] != nil
-          - set(attributes["postgresql.query_plan"], cache["sanitized"]) where cache["sanitized"]
-            != nil
-          - set(attributes["postgresql.queryid"], cache["queryid"]) where cache["sanitized"]
-            != nil
-          - set(event_name, "db.server.query_plan") where cache["sanitized"] != nil
-          - set(attributes["dbm.traceparent"], cache["traceparent"]) where cache["sanitized"]
-            != nil and cache["traceparent"] != nil
-          - set(attributes["db.plan.source"], "auto_explain") where cache["sanitized"]
-            != nil
-          - set(attributes["db.query.duration_ms"], Double(cache["duration"])) where cache["sanitized"]
-            != nil
-          - set(attributes["user.name"], cache["user"]) where cache["sanitized"] != nil
-          - set(attributes["db.namespace"], cache["db"]) where cache["sanitized"] != nil
-          - set(attributes["client.address"], cache["client"]) where cache["sanitized"]
-            != nil and cache["client"] != ""
-          - set(attributes["postgresql.application_name"], cache["app"]) where cache["sanitized"]
-            != nil and cache["app"] != ""
-          - set(body, "auto_explain plan") where cache["sanitized"] != nil
       transform/prometheus:
         error_mode: ignore
         metric_statements:
@@ -569,14 +482,6 @@ data:
           - delete_key(datapoint.attributes, "otel_scope_name") where datapoint.attributes["service.name"]
             == "opentelemetry-collector"
     receivers:
-      aws_cloudwatch/db_monitoring_postgresql_inventory_rds_logs:
-        logs:
-          groups:
-            named:
-              /aws/rds/instance/inventory/postgresql: {}
-          initial_lookback: 1m
-          poll_interval: 30s
-        region: us-east-1
       postgresql/db_monitoring_postgresql_inventory_metrics:
         collection_interval: 60s
         connect_database: inventory
@@ -1658,12 +1563,13 @@ data:
       pipelines:
         logs/db_monitoring_postgresql_activity:
           exporters:
-          - coralogix/coralogix_db_monitoring_queries
+          - coralogix
           processors:
           - transform/db_monitoring_activity
           - redaction/db_monitoring_activity
           - transform/db_monitoring_activity_clean
           - transform/db_monitoring_postgresql
+          - resource/db_monitoring_activity
           receivers:
           - forward/db_monitoring_postgresql_activity
         logs/db_monitoring_postgresql_catalog:
@@ -1710,18 +1616,6 @@ data:
           - resource/db_monitoring_postgresql_inventory
           receivers:
           - postgresql/db_monitoring_postgresql_inventory_queries
-        logs/db_monitoring_postgresql_inventory_rds_plans:
-          exporters:
-          - coralogix/coralogix_db_monitoring_queries
-          processors:
-          - memory_limiter
-          - transform/db_monitoring_rds_plans
-          - filter/db_monitoring_rds_plans
-          - filter/db_monitoring_postgresql_inventory_own_queries
-          - resource/db_monitoring_postgresql_inventory
-          - transform/db_monitoring_postgresql
-          receivers:
-          - aws_cloudwatch/db_monitoring_postgresql_inventory_rds_logs
         logs/db_monitoring_postgresql_orders_activity:
           exporters:
           - forward/db_monitoring_postgresql_activity
@@ -1763,19 +1657,21 @@ data:
           - postgresql/db_monitoring_postgresql_orders_queries
         logs/db_monitoring_postgresql_plans:
           exporters:
-          - coralogix/coralogix_db_monitoring_queries
+          - coralogix
           processors:
           - transform/db_monitoring_postgresql
           - transform/db_monitoring_plans
           - redaction/db_monitoring_plans
           - transform/db_monitoring_plans_restore
+          - resource/db_monitoring_statements
           receivers:
           - forward/db_monitoring_postgresql_plans
         logs/db_monitoring_postgresql_queries:
           exporters:
-          - coralogix/coralogix_db_monitoring_queries
+          - coralogix
           processors:
           - transform/db_monitoring_postgresql
+          - resource/db_monitoring_statements
           receivers:
           - forward/db_monitoring_postgresql
         metrics:
