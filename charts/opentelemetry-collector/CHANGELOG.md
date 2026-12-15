@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.2 / 2026-12-15
+
+- [Change] Update the database monitoring documentation.
+
 ### v0.145.1 / 2026-12-15
 
 - [Breaking] Remove `presets.dbMonitoring.postgresql[].rdsLogs` and the RDS CloudWatch auto-explain pipeline. Configure RDS log collection through the separate CloudWatch integration. Its handling of auto-explain plans has not been verified. PostgreSQL/RDS metrics, activity, query events, SQL-based estimated plans, catalog, and AWS IAM authentication remain supported.

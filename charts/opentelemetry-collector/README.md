@@ -363,11 +363,6 @@ resourceAttributes:
   cloud.region: us-east-1
 ```
 
-**RDS logs.** Configure the separate CloudWatch integration to send RDS logs,
-including `auto_explain` output. The DB monitoring preset no longer reads CloudWatch
-logs or extracts plans from them. Verify the separate integration's handling of
-`auto_explain` for your requirements. SQL-based estimated plans remain available.
-
 ##### Filtering users and databases
 
 - **Users.** By default, the preset filters out query events and activity snapshots
