@@ -162,6 +162,7 @@ Run the script as a role that is a member of `owner` and can grant `pg_read_all_
 for example a superuser. The script grants `pg_read_all_stats` to `owner`, so the
 functions can see statements that other roles run. To update the functions, run the
 script again. If you skip this step, the collector sends no plans and logs no errors.
+To install the functions under other names, see [Plans](#plans).
 
 **Step 3. Store the password in a Secret.** Create the Secret before you deploy the
 chart. With IAM authentication, skip this step.
@@ -244,7 +245,9 @@ Configure schedules under `receivers` on each target.
 | `receivers.details` | Instance settings snapshot | `5m` | `catalog.enabled` |
 | `receivers.schema` | Schema snapshot in each selected database | `5m` | `catalog.enabled` |
 
-- Each receiver accepts `collectionInterval`, `initialDelay`, and `timeout`.
+- Each receiver accepts `collectionInterval`, `initialDelay`, and `timeout`. The
+  [receivers example](examples/db-monitoring-receivers/values.yaml) sets all of them
+  for every PostgreSQL receiver.
 - The target's `collectionInterval` overrides the defaults for performance, health,
   tables, and native query samples. Per-receiver settings take precedence.
 - The instance snapshot starts after `30s`. Schema snapshots start after `3m` for
@@ -264,9 +267,9 @@ instance. For PostgreSQL, `database` is the connected database, and `state` keep
 PostgreSQL values such as `idle in transaction`. The `pg_monitor` role lets the receiver
 read session states for all users.
 
-##### Estimated plans
+##### Plans
 
-The collector does not run EXPLAIN itself. It calls the `otel.explain_top` and
+The collector does not run EXPLAIN itself. By default, it calls the `otel.explain_top` and
 `otel.explain_running` functions in each selected database (see step 2 of
 [Install](#install)) and sends each plan as a `db.server.query_plan` event.
 
@@ -289,6 +292,25 @@ The collector does not run EXPLAIN itself. It calls the `otel.explain_top` and
 
 Plan events set `db.plan.source` to `statements` or `activity`. To turn plans off, set
 `queryPlans.enabled: false` on the target.
+
+**Other function names.** By default, the collector calls `otel.explain_top` and
+`otel.explain_running`. If a DBA installs the functions under other names, set them on
+the target:
+
+```yaml
+queryPlans:
+  enabled: true
+  topFunction: dba.plan_top          # Default: otel.explain_top
+  runningFunction: dba.plan_running  # Default: otel.explain_running
+```
+
+- Each name is `schema.function`, in lowercase letters, digits, and `_`.
+- Each function must take one `int` argument, the number of plans, and return
+  `(queryid bigint, query text, plan text)`, like the functions in the install script.
+  The target's `username` needs `USAGE` on the schema and `EXECUTE` on the functions.
+- The install script always creates the `otel` functions. To use other names, change the
+  names in a copy of the script, or move the functions with `ALTER FUNCTION ... RENAME TO`
+  or `ALTER FUNCTION ... SET SCHEMA` after you install them.
 
 ##### AWS RDS and Aurora
 
@@ -407,6 +429,8 @@ Schemas from different databases remain separate, even when their definitions ma
 
 Use `config` to override a generated receiver or pipeline. For example, the metrics
 receiver for target `orders` is `postgresql/db_monitoring_postgresql_orders_metrics`.
+The [receivers example](examples/db-monitoring-receivers/values.yaml) changes metric,
+query sample, and top query options of the native receivers this way.
 
 If you enable Fleet Management with Supervisor, set
 `presets.fleetManagement.supervisor.minimalCollectorConfig: false` to keep the DB preset

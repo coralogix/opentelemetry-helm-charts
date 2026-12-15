@@ -6,13 +6,18 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.144.3
+    helm.sh/chart: opentelemetry-collector-0.144.4
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.166.0"
     app.kubernetes.io/managed-by: Helm
 data:
   relay: |
+    connectors:
+      forward/db_monitoring_postgresql: {}
+      forward/db_monitoring_postgresql_activity: {}
+      forward/db_monitoring_postgresql_catalog: {}
+      forward/db_monitoring_postgresql_plans: {}
     exporters:
       coralogix:
         application_name: db-monitoring
@@ -445,7 +450,7 @@ data:
           - set(attributes["otel.entity.interval"], Milliseconds(Duration("5m"))) where
             body == "db.instance"
           - set(attributes["otel.entity.interval"], Milliseconds(Duration("5m"))) where
-            body == "db.schema" and attributes["db.namespace"] == "inventory"
+            body == "db.schema" and attributes["datname"] == "inventory"
       transform/db_monitoring_postgresql_orders_catalog_interval:
         log_statements:
         - context: log
@@ -453,9 +458,9 @@ data:
           - set(attributes["otel.entity.interval"], Milliseconds(Duration("5m"))) where
             body == "db.instance"
           - set(attributes["otel.entity.interval"], Milliseconds(Duration("30m"))) where
-            body == "db.schema" and attributes["db.namespace"] == "orders"
+            body == "db.schema" and attributes["datname"] == "orders"
           - set(attributes["otel.entity.interval"], Milliseconds(Duration("30m"))) where
-            body == "db.schema" and attributes["db.namespace"] == "billing"
+            body == "db.schema" and attributes["datname"] == "billing"
       transform/db_monitoring_rds_plans:
         error_mode: ignore
         log_statements:
@@ -793,6 +798,7 @@ data:
             FROM pg_stat_activity a
             LEFT JOIN pg_stat_progress_vacuum v ON v.pid = a.pid
             WHERE a.pid <> pg_backend_pid()
+              AND coalesce(a.usename, '') NOT IN ('inventory_monitor', 'otel', 'rdsadmin', 'otel_catalog', 'schema_migrator')
               AND (a.backend_type IN ('client backend', 'autovacuum worker') OR v.pid IS NOT NULL)
               AND (a.state IS DISTINCT FROM 'idle' OR a.state_change > now() - (
                 -- Convert the receiver's Go duration to a PostgreSQL interval.
@@ -979,7 +985,7 @@ data:
             SELECT 'db.server.query_plan' AS "event.name", 'statements' AS "db.plan.source", current_database() AS "db.namespace",
                    p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan' AS body
             FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
-                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_top(10)' END AS sql
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM "otel"."explain_top"(10)' END AS sql
                   FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
                   WHERE n.nspname = 'otel' AND f.proname = 'explain_top' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
                  XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
@@ -1009,7 +1015,7 @@ data:
             SELECT 'db.server.query_plan' AS "event.name", 'activity' AS "db.plan.source", current_database() AS "db.namespace",
                    p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan of a running query' AS body
             FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
-                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_running(10)' END AS sql
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM "otel"."explain_running"(10)' END AS sql
                   FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
                   WHERE n.nspname = 'otel' AND f.proname = 'explain_running' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
                  XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
@@ -1219,6 +1225,7 @@ data:
             FROM pg_stat_activity a
             LEFT JOIN pg_stat_progress_vacuum v ON v.pid = a.pid
             WHERE a.pid <> pg_backend_pid()
+              AND coalesce(a.usename, '') NOT IN ('otel', 'rdsadmin', 'otel_catalog')
               AND (a.backend_type IN ('client backend', 'autovacuum worker') OR v.pid IS NOT NULL)
               AND (a.state IS DISTINCT FROM 'idle' OR a.state_change > now() - (
                 -- Convert the receiver's Go duration to a PostgreSQL interval.
@@ -1358,7 +1365,7 @@ data:
             SELECT 'db.server.query_plan' AS "event.name", 'statements' AS "db.plan.source", current_database() AS "db.namespace",
                    p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan' AS body
             FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
-                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_top(10)' END AS sql
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM "otel"."explain_top"(10)' END AS sql
                   FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
                   WHERE n.nspname = 'otel' AND f.proname = 'explain_top' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
                  XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
@@ -1388,7 +1395,7 @@ data:
             SELECT 'db.server.query_plan' AS "event.name", 'statements' AS "db.plan.source", current_database() AS "db.namespace",
                    p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan' AS body
             FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
-                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_top(10)' END AS sql
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM "otel"."explain_top"(10)' END AS sql
                   FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
                   WHERE n.nspname = 'otel' AND f.proname = 'explain_top' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
                  XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
@@ -1417,7 +1424,7 @@ data:
             SELECT 'db.server.query_plan' AS "event.name", 'activity' AS "db.plan.source", current_database() AS "db.namespace",
                    p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan of a running query' AS body
             FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
-                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_running(10)' END AS sql
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM "otel"."explain_running"(10)' END AS sql
                   FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
                   WHERE n.nspname = 'otel' AND f.proname = 'explain_running' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
                  XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
@@ -1446,7 +1453,7 @@ data:
             SELECT 'db.server.query_plan' AS "event.name", 'activity' AS "db.plan.source", current_database() AS "db.namespace",
                    p.queryid AS "postgresql.queryid", convert_from(decode(p.query, 'base64'), 'UTF8') AS "db.query.text", convert_from(decode(p.plan, 'base64'), 'UTF8') AS "postgresql.query_plan", 'estimated plan of a running query' AS body
             FROM (SELECT CASE WHEN pg_catalog.has_schema_privilege(f.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')
-                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM otel.explain_running(10)' END AS sql
+                           THEN 'SELECT queryid, encode(convert_to(query, ''UTF8''), ''base64'') AS query, encode(convert_to(plan, ''UTF8''), ''base64'') AS plan FROM "otel"."explain_running"(10)' END AS sql
                   FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace
                   WHERE n.nspname = 'otel' AND f.proname = 'explain_running' AND f.proargtypes = '23'::pg_catalog.oidvector) AS call,
                  XMLTABLE('/table/row' PASSING pg_catalog.query_to_xml(call.sql, false, false, '')
@@ -1649,53 +1656,58 @@ data:
       - health_check
       - aws_iam_db_auth/us-east-1
       pipelines:
-        logs/db_monitoring_postgresql_inventory_activity:
+        logs/db_monitoring_postgresql_activity:
           exporters:
           - coralogix/coralogix_db_monitoring_queries
           processors:
-          - memory_limiter
-          - filter/db_monitoring_postgresql_inventory_own_queries
-          - resource/db_monitoring_postgresql_inventory
           - transform/db_monitoring_activity
           - redaction/db_monitoring_activity
           - transform/db_monitoring_activity_clean
           - transform/db_monitoring_postgresql
           receivers:
+          - forward/db_monitoring_postgresql_activity
+        logs/db_monitoring_postgresql_catalog:
+          exporters:
+          - coralogix/coralogix_db_monitoring_catalog
+          processors:
+          - transform/db_monitoring_catalog
+          receivers:
+          - forward/db_monitoring_postgresql_catalog
+        logs/db_monitoring_postgresql_inventory_activity:
+          exporters:
+          - forward/db_monitoring_postgresql_activity
+          processors:
+          - memory_limiter
+          - resource/db_monitoring_postgresql_inventory
+          receivers:
           - sql_query/db_monitoring_postgresql_inventory_activity
         logs/db_monitoring_postgresql_inventory_catalog:
           exporters:
-          - coralogix/coralogix_db_monitoring_catalog
+          - forward/db_monitoring_postgresql_catalog
           processors:
           - memory_limiter
           - resource/db_monitoring_postgresql_inventory
           - resource/db_monitoring_postgresql_inventory_catalog_identity
-          - transform/db_monitoring_catalog
           - transform/db_monitoring_postgresql_inventory_catalog_interval
           receivers:
           - sql_query/db_monitoring_postgresql_inventory_details
           - sql_query/db_monitoring_postgresql_inventory_schema_inventory
         logs/db_monitoring_postgresql_inventory_plans:
           exporters:
-          - coralogix/coralogix_db_monitoring_queries
+          - forward/db_monitoring_postgresql_plans
           processors:
           - memory_limiter
-          - filter/db_monitoring_postgresql_inventory_own_queries
           - resource/db_monitoring_postgresql_inventory
-          - transform/db_monitoring_postgresql
-          - transform/db_monitoring_plans
-          - redaction/db_monitoring_plans
-          - transform/db_monitoring_plans_restore
           receivers:
           - sql_query/db_monitoring_postgresql_inventory_plans_inventory
           - sql_query/db_monitoring_postgresql_inventory_running_plans_inventory
         logs/db_monitoring_postgresql_inventory_queries:
           exporters:
-          - coralogix/coralogix_db_monitoring_queries
+          - forward/db_monitoring_postgresql
           processors:
           - memory_limiter
           - filter/db_monitoring_postgresql_inventory_own_queries
           - resource/db_monitoring_postgresql_inventory
-          - transform/db_monitoring_postgresql
           receivers:
           - postgresql/db_monitoring_postgresql_inventory_queries
         logs/db_monitoring_postgresql_inventory_rds_plans:
@@ -1712,24 +1724,18 @@ data:
           - aws_cloudwatch/db_monitoring_postgresql_inventory_rds_logs
         logs/db_monitoring_postgresql_orders_activity:
           exporters:
-          - coralogix/coralogix_db_monitoring_queries
+          - forward/db_monitoring_postgresql_activity
           processors:
           - memory_limiter
-          - filter/db_monitoring_postgresql_orders_own_queries
           - resource/db_monitoring_postgresql_orders
-          - transform/db_monitoring_activity
-          - redaction/db_monitoring_activity
-          - transform/db_monitoring_activity_clean
-          - transform/db_monitoring_postgresql
           receivers:
           - sql_query/db_monitoring_postgresql_orders_activity
         logs/db_monitoring_postgresql_orders_catalog:
           exporters:
-          - coralogix/coralogix_db_monitoring_catalog
+          - forward/db_monitoring_postgresql_catalog
           processors:
           - memory_limiter
           - resource/db_monitoring_postgresql_orders
-          - transform/db_monitoring_catalog
           - transform/db_monitoring_postgresql_orders_catalog_interval
           receivers:
           - sql_query/db_monitoring_postgresql_orders_details
@@ -1737,15 +1743,10 @@ data:
           - sql_query/db_monitoring_postgresql_orders_schema_billing
         logs/db_monitoring_postgresql_orders_plans:
           exporters:
-          - coralogix/coralogix_db_monitoring_queries
+          - forward/db_monitoring_postgresql_plans
           processors:
           - memory_limiter
-          - filter/db_monitoring_postgresql_orders_own_queries
           - resource/db_monitoring_postgresql_orders
-          - transform/db_monitoring_postgresql
-          - transform/db_monitoring_plans
-          - redaction/db_monitoring_plans
-          - transform/db_monitoring_plans_restore
           receivers:
           - sql_query/db_monitoring_postgresql_orders_plans_orders
           - sql_query/db_monitoring_postgresql_orders_running_plans_orders
@@ -1753,14 +1754,30 @@ data:
           - sql_query/db_monitoring_postgresql_orders_running_plans_billing
         logs/db_monitoring_postgresql_orders_queries:
           exporters:
-          - coralogix/coralogix_db_monitoring_queries
+          - forward/db_monitoring_postgresql
           processors:
           - memory_limiter
           - filter/db_monitoring_postgresql_orders_own_queries
           - resource/db_monitoring_postgresql_orders
-          - transform/db_monitoring_postgresql
           receivers:
           - postgresql/db_monitoring_postgresql_orders_queries
+        logs/db_monitoring_postgresql_plans:
+          exporters:
+          - coralogix/coralogix_db_monitoring_queries
+          processors:
+          - transform/db_monitoring_postgresql
+          - transform/db_monitoring_plans
+          - redaction/db_monitoring_plans
+          - transform/db_monitoring_plans_restore
+          receivers:
+          - forward/db_monitoring_postgresql_plans
+        logs/db_monitoring_postgresql_queries:
+          exporters:
+          - coralogix/coralogix_db_monitoring_queries
+          processors:
+          - transform/db_monitoring_postgresql
+          receivers:
+          - forward/db_monitoring_postgresql
         metrics:
           exporters:
           - coralogix
@@ -1769,24 +1786,29 @@ data:
           - transform/prometheus
           receivers:
           - prometheus
-        metrics/db_monitoring_postgresql_inventory:
+        metrics/db_monitoring_postgresql:
           exporters:
           - coralogix
           processors:
+          - transform/db_monitoring_postgresql
+          receivers:
+          - forward/db_monitoring_postgresql
+        metrics/db_monitoring_postgresql_inventory:
+          exporters:
+          - forward/db_monitoring_postgresql
+          processors:
           - memory_limiter
           - resource/db_monitoring_postgresql_inventory
-          - transform/db_monitoring_postgresql
           receivers:
           - postgresql/db_monitoring_postgresql_inventory_metrics
           - sql_query/db_monitoring_postgresql_inventory_health
           - sql_query/db_monitoring_postgresql_inventory_tables_inventory
         metrics/db_monitoring_postgresql_orders:
           exporters:
-          - coralogix
+          - forward/db_monitoring_postgresql
           processors:
           - memory_limiter
           - resource/db_monitoring_postgresql_orders
-          - transform/db_monitoring_postgresql
           receivers:
           - postgresql/db_monitoring_postgresql_orders_metrics
           - sql_query/db_monitoring_postgresql_orders_health

@@ -225,9 +225,6 @@ Build config file for daemonset OpenTelemetry Collector
 {{- if .Values.presets.transactions.enabled }}
 {{- $config = (include "opentelemetry-collector.applyTransactionsConfig" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
-{{- if .Values.presets.dbMonitoring.enabled }}
-{{- $config = (include "opentelemetry-collector.applyDbMonitoringConfig" (dict "root" . "config" $config) | fromYaml) }}
-{{- end }}
 {{- if .Values.extraConfig }}
 {{- $config = (include "opentelemetry-collector.applyExtraConfig" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
