@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-ebpf-instrumentation
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-ebpf-instrumentation-0.1.30
+    helm.sh/chart: opentelemetry-ebpf-instrumentation-0.1.31
     app.kubernetes.io/name: opentelemetry-ebpf-instrumentation
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "v1.0.0"
@@ -26,6 +26,7 @@ data:
       exclude_instrument:
       - exe_path: '*ebpf-instrument*'
       - exe_path: '*otelcol*'
+      - exe_path: '{*/clickhouse,*/clickhouse-server,*/clickhouse-keeper}'
       instrument:
       - k8s_namespace: '*'
         k8s_pod_annotations:
