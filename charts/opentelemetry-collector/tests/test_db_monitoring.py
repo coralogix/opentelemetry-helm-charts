@@ -145,6 +145,25 @@ class DbMonitoringTests(unittest.TestCase):
                     self.assertEqual(receiver["events"]["db.server.query_sample"]["enabled"], feature == "querySamples")
                     self.assertEqual(receiver["events"]["db.server.top_query"]["enabled"], feature == "topQueries")
 
+    def test_resource_processors_are_conditional_and_user_overrides_win(self):
+        switches = {key: {"enabled": False} for key in ["metrics", "querySamples", "activitySnapshots", "topQueries", "queryPlans", "catalog"]}
+        for enabled, expected in [
+            ("metrics", set()),
+            ("activitySnapshots", {"resource/db_monitoring_activity", "resource/db_monitoring_statements"}),
+            ("catalog", {"resource/db_monitoring_catalog"}),
+        ]:
+            options = copy.deepcopy(switches)
+            options[enabled]["enabled"] = True
+            config = render(values(target(**options)))
+            actual = {name for name in config["processors"] if name.startswith("resource/db_monitoring_") and name in {
+                "resource/db_monitoring_activity", "resource/db_monitoring_statements", "resource/db_monitoring_catalog"}}
+            self.assertEqual(actual, expected)
+
+        configured = values(target())
+        override = {"attributes": [{"key": "cx.source.integration.type", "value": "custom", "action": "upsert"}]}
+        configured["config"] = {"processors": {"resource/db_monitoring_activity": override}}
+        self.assertEqual(render(configured)["processors"]["resource/db_monitoring_activity"], override)
+
     def test_tls_applies_to_native_and_sql_receivers(self):
         for tls, mode in [({}, "verify-full"), ({"insecure": True}, "disable"),
                           ({"insecure_skip_verify": True}, "require"),

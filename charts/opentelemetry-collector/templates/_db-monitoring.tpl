@@ -4,6 +4,7 @@
 {{- $config := .config }}
 {{- $generated := dict "receivers" dict "processors" dict "exporters" dict "connectors" dict "extensions" dict "service" (dict "pipelines" dict) }}
 {{- $names := dict }}
+{{- $resourceProcessors := dict "logs" false "catalog" false }}
 {{- $postgresql := $root.Files.Get "config/db-monitoring/postgresql.yaml" | fromYaml }}
 {{- $defaults := dict
     "port" 5432
@@ -159,8 +160,7 @@
 {{- end }}
 {{- /* Per-target pipelines filter and tag; shared pipelines behind forward connectors run the rest once. */}}
 {{- $exporters := (required "dbMonitoring logs requires config.service.pipelines.logs" $config.service.pipelines.logs).exporters }}
-{{- $_ := set $generated.processors "resource/db_monitoring_statements" (dict "attributes" (list (dict "key" "cx.source.integration.type" "value" "db-statements" "action" "upsert"))) }}
-{{- $_ := set $generated.processors "resource/db_monitoring_activity" (dict "attributes" (list (dict "key" "cx.source.integration.type" "value" "db-activity" "action" "upsert"))) }}
+{{- $_ := set $resourceProcessors "logs" true }}
 {{- if or $target.querySamples.enabled $target.topQueries.enabled }}
 {{- $receiver := printf "postgresql/%s_queries" $id }}
 {{- $receivers := list $receiver }}
@@ -284,7 +284,7 @@
 {{- $schemaInterval := dig $schema "collection_interval" $options.schema.collection_interval $receiverOverrides }}
 {{- $intervalStatements = append $intervalStatements (printf $setInterval (toJson $schemaInterval) (printf `body == "db.schema" and attributes["datname"] == %s` (toJson $database))) }}
 {{- end }}
-{{- $_ := set $generated.processors "resource/db_monitoring_catalog" (dict "attributes" (list (dict "key" "cx.source.integration.type" "action" "delete"))) }}
+{{- $_ := set $resourceProcessors "catalog" true }}
 {{- $catalog := "transform/db_monitoring_catalog" }}
 {{- $_ := set $generated.processors $catalog $postgresql.processors.catalog }}
 {{- $catalogInterval := printf "transform/%s_catalog_interval" $id }}
@@ -302,6 +302,10 @@
 {{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_catalog" (dict "receivers" (list $forward) "processors" (list "resource/db_monitoring_catalog" $catalog) "exporters" $exporters) }}
 {{- end }}
 {{- end }}
+{{- if or $resourceProcessors.logs $resourceProcessors.catalog }}
+{{- $processors := include "opentelemetry-collector.dbMonitoringResourceProcessors" $resourceProcessors | fromYaml }}
+{{- $_ := mustMergeOverwrite $generated.processors $processors }}
+{{- end }}
 {{- $iamExtensions := keys $generated.extensions | sortAlpha }}
 {{- if not $generated.connectors }}
 {{- $_ := unset $generated "connectors" }}
@@ -311,6 +315,27 @@
 {{- $_ := set $result.service "extensions" (concat ($result.service.extensions | default list) $iamExtensions | uniq) }}
 {{- end }}
 {{- $result | toYaml }}
+{{- end }}
+
+{{- define "opentelemetry-collector.dbMonitoringResourceProcessors" -}}
+{{- if .logs }}
+resource/db_monitoring_statements:
+  attributes:
+    - key: cx.source.integration.type
+      value: db-statements
+      action: upsert
+resource/db_monitoring_activity:
+  attributes:
+    - key: cx.source.integration.type
+      value: db-activity
+      action: upsert
+{{- end }}
+{{- if .catalog }}
+resource/db_monitoring_catalog:
+  attributes:
+    - key: cx.source.integration.type
+      action: delete
+{{- end }}
 {{- end }}
 
 {{- /* Parse an RDS endpoint of an IAM target: region, and the instance or cluster ID its first label names. */}}
