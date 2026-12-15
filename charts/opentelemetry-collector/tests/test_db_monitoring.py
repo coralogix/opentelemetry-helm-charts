@@ -150,7 +150,7 @@ class DbMonitoringTests(unittest.TestCase):
         for enabled, expected in [
             ("metrics", set()),
             ("activitySnapshots", {"resource/db_monitoring_activity", "resource/db_monitoring_statements"}),
-            ("catalog", {"resource/db_monitoring_catalog"}),
+            ("catalog", set()),
         ]:
             options = copy.deepcopy(switches)
             options[enabled]["enabled"] = True
@@ -205,9 +205,8 @@ class DbMonitoringTests(unittest.TestCase):
             self.assertEqual(config["processors"][processor]["attributes"], [
                 {"key": "cx.source.integration.type", "value": expected, "action": "upsert"}])
         catalog = flow(config, f"logs/{PREFIX}orders_catalog")
-        self.assertIn("resource/db_monitoring_catalog", catalog["processors"])
-        self.assertEqual(config["processors"]["resource/db_monitoring_catalog"]["attributes"], [
-            {"key": "cx.source.integration.type", "action": "delete"}])
+        self.assertNotIn("resource/db_monitoring_catalog", catalog["processors"])
+        self.assertNotIn("resource/db_monitoring_catalog", config["processors"])
         for source in ["coralogix", "coralogix/secondary"]:
             exporter = f"coralogix/{source.split('/')[-1]}_db_monitoring_catalog"
             self.assertIn(exporter, catalog["exporters"])
@@ -222,7 +221,7 @@ class DbMonitoringTests(unittest.TestCase):
     def test_collector_sets_integration_type_on_resources(self):
         for suffix, expected in [("queries", "db-statements"), ("plans", "db-statements"),
                                  ("activity", "db-activity"), ("rds_plans", "db-statements"),
-                                 ("catalog", None)]:
+                                 ("catalog", "incorrect")]:
             with self.subTest(pipeline=suffix):
                 config = render(values(target(rdsLogs={"enabled": True, "region": "eu-west-1"},
                                               resourceAttributes={"cx.source.integration.type": "incorrect"})))
@@ -234,6 +233,16 @@ class DbMonitoringTests(unittest.TestCase):
                 self.assertTrue(resources)
                 attrs = {a["key"]: a["value"].get("stringValue") for a in resources[0].get("attributes", [])}
                 self.assertEqual(attrs.get("cx.source.integration.type"), expected)
+
+    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
+    def test_catalog_does_not_add_integration_type(self):
+        config = render(values(target()))
+        pipeline = flow(config, f"logs/{PREFIX}orders_catalog")
+        pipeline["processors"] = [p for p in pipeline["processors"] if p.startswith("resource/")]
+        resources = collect_logs(config, pipeline, [{"body": "test"}],
+                                 [{"type": "json_parser", "parse_to": "attributes"}], resources=True)
+        self.assertTrue(resources)
+        self.assertNotIn("cx.source.integration.type", {a["key"] for a in resources[0].get("attributes", [])})
 
     def test_otlp_exporter_headers_are_preserved(self):
         configured = values(target())

@@ -4,7 +4,7 @@
 {{- $config := .config }}
 {{- $generated := dict "receivers" dict "processors" dict "exporters" dict "connectors" dict "extensions" dict "service" (dict "pipelines" dict) }}
 {{- $names := dict }}
-{{- $resourceProcessors := dict "logs" false "catalog" false }}
+{{- $resourceProcessors := dict "logs" false }}
 {{- $postgresql := $root.Files.Get "config/db-monitoring/postgresql.yaml" | fromYaml }}
 {{- $defaults := dict
     "port" 5432
@@ -284,7 +284,6 @@
 {{- $schemaInterval := dig $schema "collection_interval" $options.schema.collection_interval $receiverOverrides }}
 {{- $intervalStatements = append $intervalStatements (printf $setInterval (toJson $schemaInterval) (printf `body == "db.schema" and attributes["datname"] == %s` (toJson $database))) }}
 {{- end }}
-{{- $_ := set $resourceProcessors "catalog" true }}
 {{- $catalog := "transform/db_monitoring_catalog" }}
 {{- $_ := set $generated.processors $catalog $postgresql.processors.catalog }}
 {{- $catalogInterval := printf "transform/%s_catalog_interval" $id }}
@@ -299,10 +298,10 @@
 {{- $forward := "forward/db_monitoring_postgresql_catalog" }}
 {{- $_ := set $generated.connectors $forward dict }}
 {{- $_ := set $generated.service.pipelines (printf "logs/%s_catalog" $id) (dict "receivers" $receivers "processors" (append $catalogProcessors $catalogInterval) "exporters" (list $forward)) }}
-{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_catalog" (dict "receivers" (list $forward) "processors" (list "resource/db_monitoring_catalog" $catalog) "exporters" $exporters) }}
+{{- $_ := set $generated.service.pipelines "logs/db_monitoring_postgresql_catalog" (dict "receivers" (list $forward) "processors" (list $catalog) "exporters" $exporters) }}
 {{- end }}
 {{- end }}
-{{- if or $resourceProcessors.logs $resourceProcessors.catalog }}
+{{- if $resourceProcessors.logs }}
 {{- $processors := include "opentelemetry-collector.dbMonitoringResourceProcessors" $resourceProcessors | fromYaml }}
 {{- $_ := mustMergeOverwrite $generated.processors $processors }}
 {{- end }}
@@ -329,12 +328,6 @@ resource/db_monitoring_activity:
     - key: cx.source.integration.type
       value: db-activity
       action: upsert
-{{- end }}
-{{- if .catalog }}
-resource/db_monitoring_catalog:
-  attributes:
-    - key: cx.source.integration.type
-      action: delete
 {{- end }}
 {{- end }}
 

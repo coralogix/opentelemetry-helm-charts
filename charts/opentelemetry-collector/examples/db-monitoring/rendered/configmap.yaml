@@ -161,10 +161,6 @@ data:
         - action: upsert
           key: cx.source.integration.type
           value: db-activity
-      resource/db_monitoring_catalog:
-        attributes:
-        - action: delete
-          key: cx.source.integration.type
       resource/db_monitoring_postgresql_inventory:
         attributes:
         - action: upsert
@@ -1637,7 +1633,6 @@ data:
           exporters:
           - coralogix/coralogix_db_monitoring_catalog
           processors:
-          - resource/db_monitoring_catalog
           - transform/db_monitoring_catalog
           receivers:
           - forward/db_monitoring_postgresql_catalog

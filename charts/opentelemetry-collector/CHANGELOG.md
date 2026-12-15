@@ -4,7 +4,7 @@
 
 ### v0.145.1 / 2026-12-15
 
-- [Change] Route database activity and statement records with the `cx.source.integration.type` resource attribute and the standard Coralogix exporter. Catalog records continue to use metadata routing. Remove the database integration header; remove any manually configured copies when upgrading.
+- [Change] Route database activity and statement records with the `cx.source.integration.type` resource attribute and the standard Coralogix exporter. Catalog records continue to use metadata routing and preserve any existing integration type without adding one. Remove the database integration header; remove any manually configured copies when upgrading.
 
 ### v0.145.0 / 2026-12-15
 

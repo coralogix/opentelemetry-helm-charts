@@ -419,8 +419,9 @@ Schemas from different databases remain separate, even when their definitions ma
 - Activity records carry the resource attribute `cx.source.integration.type: db-activity`.
   Query samples, top queries, and plans (including RDS auto-explain plans) carry
   `cx.source.integration.type: db-statements`. They share the configured log exporters
-  and their queues. Catalog events do not carry this attribute and use application
-  `resource`, subsystem `catalog`, and the metadata ingress header for Coralogix.
+  and their queues. The catalog pipeline does not set or remove this attribute, so
+  any existing value is preserved. Catalog events use application `resource`, subsystem
+  `catalog`, and the metadata ingress header for Coralogix.
   Other configured exporters receive catalog events as logs. No `db-logs` stream is
   configured by this preset. Remove any manually configured `cx-source-integration-type`
   header when upgrading; the preset does not remove user-provided headers.
