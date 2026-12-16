@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.3 / 2026-12-16
+
+- [Feat] `presets.dbMonitoring.postgresql[].instanceId` also accepts a structured identity that enables exactly one of `aws` (from `arn`, `endpoint`, or `attributes`) or `kubernetes` (cluster, namespace, and workload, with fallbacks to the chart's cluster name and the host's service DNS name). The preset derives `cx.db.instance.id` and the matching resource attributes, so targets no longer need to repeat them in `resourceAttributes`. String values keep working unchanged.
+
 ### v0.145.2 / 2026-12-15
 
 - [Feat] Add `presets.logsCollection.postgresql.enabled` to recombine multiline PostgreSQL server logs and route opted-in pods' stderr with the `cx.source.integration.type: db-logs` resource attribute.

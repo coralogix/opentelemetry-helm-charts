@@ -209,7 +209,9 @@ It disables the OTLP receiver, Service, and OTLP ports, and uses one replica wit
 - **`name`**: unique within `postgresql`. Use lowercase letters, digits, and hyphens.
   Names form the receiver and pipeline IDs. Reordering targets does not change those IDs.
 - **`instanceId`**: a stable database identity. It is the default value for
-  `cx.db.instance.id` and the fallback for catalog IDs.
+  `cx.db.instance.id` and the fallback for catalog IDs. Set a string, or let the
+  preset derive the identity and its resource attributes, as described in
+  [Instance identity](#instance-identity).
 - **`port`**: defaults to `5432`.
 - **`connectDatabase`**: defaults to `postgres`.
 - **`databases`**: the databases whose metrics, schemas, and plans you want to collect.
@@ -227,6 +229,57 @@ It disables the OTLP receiver, Service, and OTLP ports, and uses one replica wit
   Database pipelines do not use the collector's host enrichment processors. The preset
   sets `db.system.name`, `server.address`, `server.port`, and `cx.db.instance.id` from
   the connection and identity fields.
+
+##### Instance identity
+
+Instead of a string, `instanceId` can enable exactly one of `aws` or `kubernetes`. A
+block is enabled when it is present, unless it sets `enabled: false`. The preset derives
+`cx.db.instance.id` and resource attributes from it, so you do not need to repeat them
+in `resourceAttributes`. Values in `resourceAttributes` still take precedence.
+
+**AWS RDS.** Set exactly one of `arn`, `endpoint`, or `attributes`:
+
+```yaml
+instanceId:
+  aws:
+    arn: arn:aws:rds:eu-west-1:123456789012:db:orders
+    # endpoint:
+    #   value: orders.abcdefghijkl.eu-west-1.rds.amazonaws.com  # Default: the target's host.
+    #   account: "123456789012"
+    # attributes:
+    #   region: eu-west-1
+    #   account: "123456789012"
+    #   resource.id: orders
+```
+
+- `cx.db.instance.id` and `aws.rds.db_instance_identifier` are the RDS instance identifier.
+- `cloud.provider`, `cloud.platform`, `cloud.region`, and `cloud.account.id` are set from
+  the same source.
+- `endpoint` must be an instance endpoint. For a cluster, proxy, or custom endpoint, use
+  `arn` or `attributes` to name the instance.
+- The catalog looks up the AWS instance ID and engine as it does for `auth.aws_iam`
+  targets, and falls back to the configured instance. Password authentication works too.
+
+**Kubernetes.** The identity is `<cluster>/<namespace>/<workload>`, the same form that
+the [PostgreSQL stderr logs](#postgresql-server-logs) use, so logs and DB monitoring
+data link to one instance. Each attribute is optional:
+
+```yaml
+host: orders-db.databases.svc.cluster.local
+instanceId:
+  kubernetes:
+    attributes:
+      k8s.cluster.name: production   # Default: presets.metadata.clusterName, then global.clusterName.
+      k8s.namespace.name: databases  # Default: from host.
+      k8s.workload.name: orders-db   # Default: from host.
+```
+
+- A host of the form `<service>.<namespace>`, `<service>.<namespace>.svc`, or
+  `<service>.<namespace>.svc.<domain>` gives the workload and namespace. A bare
+  `<service>` host uses the release namespace.
+- For other hosts, such as an IP address or a pod DNS name, set
+  `k8s.namespace.name` and `k8s.workload.name`.
+- The preset sets `k8s.cluster.name`, `k8s.namespace.name`, and `k8s.workload.name`.
 
 ##### Collection and schedules
 

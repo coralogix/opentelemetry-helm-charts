@@ -24,6 +24,10 @@
         }
       }
     },
+    "dbMonitoringAwsAccount": {
+      "type": "string",
+      "pattern": "^[0-9]{12}$"
+    },
     "dbMonitoringDuration": {
       "type": "string",
       "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
@@ -491,8 +495,102 @@
                     }
                   },
                   "instanceId": {
-                    "type": "string",
-                    "minLength": 1
+                    "description": "Stable database identity, the value of cx.db.instance.id. Either a string, or an object that enables exactly one of aws or kubernetes and derives the identity and its resource attributes.",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "properties": {
+                          "aws": {
+                            "description": "Identify an RDS DB instance by exactly one of arn, endpoint or attributes. Sets cloud.provider, cloud.platform, cloud.region, cloud.account.id and aws.rds.db_instance_identifier; cx.db.instance.id is the instance identifier.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "arn": {
+                                "type": "string",
+                                "pattern": "^arn:aws(-cn|-us-gov)?:rds:[a-z0-9-]+:[0-9]{12}:db:[a-z][a-z0-9-]*$"
+                              },
+                              "endpoint": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "account"
+                                ],
+                                "properties": {
+                                  "value": {
+                                    "description": "RDS DB instance endpoint. Default: the target's host.",
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "account": {
+                                    "$ref": "#/$defs/dbMonitoringAwsAccount"
+                                  }
+                                }
+                              },
+                              "attributes": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "region",
+                                  "account",
+                                  "resource.id"
+                                ],
+                                "properties": {
+                                  "region": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9-]+$"
+                                  },
+                                  "account": {
+                                    "$ref": "#/$defs/dbMonitoringAwsAccount"
+                                  },
+                                  "resource.id": {
+                                    "description": "RDS DB instance identifier.",
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "kubernetes": {
+                            "description": "Identify a database running in Kubernetes as <cluster>/<namespace>/<workload>. Unset attributes fall back to presets.metadata.clusterName (or global.clusterName) and to the host's <service>.<namespace>[.svc...] name.",
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "attributes": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "k8s.cluster.name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "k8s.namespace.name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "k8s.workload.name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
                   },
                   "connectDatabase": {
                     "type": "string",

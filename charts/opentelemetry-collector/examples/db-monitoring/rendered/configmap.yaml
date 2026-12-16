@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.145.2
+    helm.sh/chart: opentelemetry-collector-0.145.3
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.167.0"
@@ -162,6 +162,9 @@ data:
           key: aws.rds.db_instance_identifier
           value: inventory
         - action: upsert
+          key: cloud.account.id
+          value: "123456789012"
+        - action: upsert
           key: cloud.platform
           value: aws_rds
         - action: upsert
@@ -208,7 +211,7 @@ data:
           key: k8s.namespace.name
           value: databases
         - action: upsert
-          key: k8s.statefulset.name
+          key: k8s.workload.name
           value: orders-db
         - action: upsert
           key: server.address

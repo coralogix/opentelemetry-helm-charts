@@ -28,10 +28,19 @@
 {{- if not (or $target.metrics.enabled $queryLogs $target.catalog.enabled) }}
 {{- continue }}
 {{- end }}
-{{- $resourceAttributes := $target.resourceAttributes | default dict }}
+{{- $instance := include "opentelemetry-collector.dbMonitoringInstanceIdentity" (dict "root" $root "target" $target) | fromYaml }}
+{{- /* Attributes derived from a structured instanceId are defaults; the target's resourceAttributes win. */}}
+{{- $resourceAttributes := mustMergeOverwrite (deepCopy $instance.attributes) ($target.resourceAttributes | default dict) }}
 {{- $endpoint := trimSuffix "." (lower $target.host) }}
 {{- $lookup := include "opentelemetry-collector.dbMonitoringAwsEndpoint" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
-{{- $rds := or (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
+{{- with $instance.aws }}
+{{- /* A structured AWS identity names the instance: run the catalog's AWS lookup and fall back to that instance. */}}
+{{- $_ := set $lookup "awsIAM" true }}
+{{- $_ := set $lookup "endpointInstance" .instance }}
+{{- $_ := set $lookup "endpointCluster" "" }}
+{{- $_ := set $lookup "endpointRegion" .region }}
+{{- end }}
+{{- $rds := or (not (empty $instance.aws)) (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
 {{- if $rds }}
 {{- $resourceAttributes = mustMergeOverwrite (include "opentelemetry-collector.dbMonitoringAwsResource" $lookup | fromYaml) $resourceAttributes }}
 {{- end }}
@@ -83,7 +92,7 @@
 {{- end }}
 {{- $id := printf "db_monitoring_postgresql_%s" $target.name }}
 {{- $identity := printf "resource/%s" $id }}
-{{- $attributes := mustMergeOverwrite (deepCopy $resourceAttributes) (dict "db.system.name" "postgresql" "server.address" $target.host "server.port" $target.port "cx.db.instance.id" $target.instanceId) }}
+{{- $attributes := mustMergeOverwrite (deepCopy $resourceAttributes) (dict "db.system.name" "postgresql" "server.address" $target.host "server.port" $target.port "cx.db.instance.id" $instance.id) }}
 {{- $resource := list }}
 {{- range $key, $value := $attributes }}
 {{- $resource = append $resource (dict "key" $key "value" $value "action" "upsert") }}
@@ -308,6 +317,107 @@ resource/db_monitoring_activity:
       value: db-activity
       action: upsert
 {{- end }}
+{{- end }}
+
+{{- /*
+Resolve a target's instanceId. A string is used as is. A structured instanceId enables exactly one of
+aws or kubernetes and derives cx.db.instance.id plus default resource attributes:
+- aws: the RDS instance identifier, from one of arn, endpoint (defaults to host) or attributes.
+- kubernetes: <cluster>/<namespace>/<workload>, the same form the postgresql stderr logs use. Unset
+  attributes fall back to the chart's cluster name and to the host's <service>.<namespace>[.svc...] name.
+*/}}
+{{- define "opentelemetry-collector.dbMonitoringInstanceIdentity" -}}
+{{- $root := .root }}
+{{- $target := .target }}
+{{- $result := dict "id" "" "attributes" dict "aws" dict }}
+{{- if kindIs "string" $target.instanceId }}
+{{- $_ := set $result "id" $target.instanceId }}
+{{- else }}
+{{- $error := printf "[ERROR] presets.dbMonitoring.postgresql %q: instanceId" $target.name }}
+{{- $aws := $target.instanceId.aws | default dict }}
+{{- $kubernetes := $target.instanceId.kubernetes | default dict }}
+{{- /* A block is enabled when present, unless it sets enabled: false. */}}
+{{- $awsEnabled := and (hasKey $target.instanceId "aws") (ne (toString (dig "enabled" true $aws)) "false") }}
+{{- $kubernetesEnabled := and (hasKey $target.instanceId "kubernetes") (ne (toString (dig "enabled" true $kubernetes)) "false") }}
+{{- if eq $awsEnabled $kubernetesEnabled }}
+{{- fail (printf "%s must enable exactly one of aws or kubernetes" $error) }}
+{{- end }}
+{{- if $awsEnabled }}
+{{- $sources := list }}
+{{- range $source := list "arn" "endpoint" "attributes" }}
+{{- if hasKey $aws $source }}
+{{- $sources = append $sources $source }}
+{{- end }}
+{{- end }}
+{{- if ne (len $sources) 1 }}
+{{- fail (printf "%s.aws must set exactly one of arn, endpoint or attributes" $error) }}
+{{- end }}
+{{- $region := "" }}
+{{- $account := "" }}
+{{- $instance := "" }}
+{{- if hasKey $aws "arn" }}
+{{- /* arn:<partition>:rds:<region>:<account>:db:<instance> */}}
+{{- if not (regexMatch `^arn:aws(-cn|-us-gov)?:rds:[a-z0-9-]+:[0-9]{12}:db:[a-z][a-z0-9-]*$` $aws.arn) }}
+{{- fail (printf "%s.aws.arn must be an RDS DB instance ARN (arn:aws:rds:<region>:<account>:db:<instance>), got %q" $error $aws.arn) }}
+{{- end }}
+{{- $parts := splitList ":" $aws.arn }}
+{{- $region = index $parts 3 }}
+{{- $account = index $parts 4 }}
+{{- $instance = index $parts 6 }}
+{{- else if hasKey $aws "endpoint" }}
+{{- $value := trimSuffix "." (lower ($aws.endpoint.value | default $target.host)) }}
+{{- /* <instance>.<hash>.<region>.rds.amazonaws.com; cluster, proxy and custom endpoints do not name an instance. */}}
+{{- if not (regexMatch `^[a-z][a-z0-9-]*\.[a-z0-9]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` $value) }}
+{{- fail (printf "%s.aws.endpoint must be an RDS DB instance endpoint, got %q; use arn or attributes for cluster, proxy and custom endpoints" $error $value) }}
+{{- end }}
+{{- $labels := splitList "." $value }}
+{{- $region = index $labels 2 }}
+{{- $account = $aws.endpoint.account }}
+{{- $instance = index $labels 0 }}
+{{- else }}
+{{- $region = $aws.attributes.region }}
+{{- $account = $aws.attributes.account }}
+{{- $instance = index $aws.attributes "resource.id" }}
+{{- end }}
+{{- $_ := set $result "id" $instance }}
+{{- $_ := set $result "aws" (dict "instance" $instance "region" $region) }}
+{{- $_ := set $result "attributes" (dict
+    "cloud.provider" "aws"
+    "cloud.platform" "aws_rds"
+    "cloud.region" $region
+    "cloud.account.id" $account
+    "aws.rds.db_instance_identifier" $instance) }}
+{{- else }}
+{{- $attributes := $kubernetes.attributes | default dict }}
+{{- $host := trimSuffix "." (lower $target.host) }}
+{{- $service := "" }}
+{{- $namespace := "" }}
+{{- if regexMatch `^[a-z]([a-z0-9-]*[a-z0-9])?$` $host }}
+{{- /* A bare service name resolves in the collector's namespace. */}}
+{{- $service = $host }}
+{{- $namespace = $root.Release.Namespace }}
+{{- else if regexMatch `^[a-z]([a-z0-9-]*[a-z0-9])?\.[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.svc(\.[a-z0-9-]+)*)?$` $host }}
+{{- $labels := splitList "." $host }}
+{{- $service = index $labels 0 }}
+{{- $namespace = index $labels 1 }}
+{{- end }}
+{{- $cluster := index $attributes "k8s.cluster.name" | default (tpl ($root.Values.presets.metadata.clusterName | default $root.Values.global.clusterName | default "") $root) }}
+{{- $namespace = index $attributes "k8s.namespace.name" | default $namespace }}
+{{- $workload := index $attributes "k8s.workload.name" | default $service }}
+{{- if not $cluster }}
+{{- fail (printf "%s.kubernetes needs k8s.cluster.name; set it in attributes or in presets.metadata.clusterName" $error) }}
+{{- end }}
+{{- if not (and $namespace $workload) }}
+{{- fail (printf "%s.kubernetes cannot derive the namespace and workload from host %q; set k8s.namespace.name and k8s.workload.name in attributes" $error $target.host) }}
+{{- end }}
+{{- $_ := set $result "id" (printf "%s/%s/%s" $cluster $namespace $workload) }}
+{{- $_ := set $result "attributes" (dict
+    "k8s.cluster.name" $cluster
+    "k8s.namespace.name" $namespace
+    "k8s.workload.name" $workload) }}
+{{- end }}
+{{- end }}
+{{- $result | toYaml }}
 {{- end }}
 
 {{- /* Parse an RDS endpoint of an IAM target: region, and the instance or cluster ID its first label names. */}}

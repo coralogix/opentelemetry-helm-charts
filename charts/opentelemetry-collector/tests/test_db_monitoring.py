@@ -542,6 +542,88 @@ class DbMonitoringTests(unittest.TestCase):
                 self.assertNotIn("'us-east-1'", iam_query)
                 self.assertNotIn("'inventory') AS rds_instance_identifier", iam_query)
 
+    def test_structured_instance_id_derives_identity_and_attributes(self):
+        account = "311141556446"
+        rds = f"none-aurora-psql.cdqe8suqexjg.eu-west-1.rds.amazonaws.com"
+        aws = {"cloud.provider": "aws", "cloud.platform": "aws_rds", "cloud.region": "eu-west-1",
+               "cloud.account.id": account, "aws.rds.db_instance_identifier": "none-aurora-psql",
+               "cx.db.instance.id": "none-aurora-psql"}
+        kubernetes = {"k8s.cluster.name": "production", "k8s.namespace.name": "databases",
+                      "k8s.workload.name": "orders-db", "cx.db.instance.id": "production/databases/orders-db"}
+        cases = {
+            "arn": ({"aws": {"enabled": True, "arn": f"arn:aws:rds:eu-west-1:{account}:db:none-aurora-psql"},
+                     "kubernetes": {"enabled": False}}, "db.internal.example.com", aws),
+            "endpoint-host": ({"aws": {"endpoint": {"account": account}}}, rds.upper() + ".", aws),
+            "endpoint-value": ({"aws": {"endpoint": {"value": rds, "account": account}}}, "db.internal.example.com", aws),
+            "attributes": ({"aws": {"attributes": {"region": "eu-west-1", "account": account, "resource.id": "none-aurora-psql"}}},
+                           "db.internal.example.com", aws),
+            "service": ({"kubernetes": {"enabled": True}}, "orders-db.databases.svc.cluster.local.", kubernetes),
+            "short-service": ({"kubernetes": {}}, "orders-db.databases", kubernetes),
+            "bare-service": ({"kubernetes": {"enabled": True}}, "orders-db",
+                             kubernetes | {"k8s.namespace.name": "default", "cx.db.instance.id": "production/default/orders-db"}),
+            "explicit": ({"kubernetes": {"attributes": {"k8s.cluster.name": "staging", "k8s.namespace.name": "data",
+                                                        "k8s.workload.name": "orders-postgresql"}}},
+                         "10.0.0.5", {"k8s.cluster.name": "staging", "k8s.namespace.name": "data",
+                                      "k8s.workload.name": "orders-postgresql", "cx.db.instance.id": "staging/data/orders-postgresql"}),
+        }
+        targets = [dict(target(name), host=host, instanceId=instance) for name, (instance, host, _) in cases.items()]
+        configured = values(*targets)
+        configured["presets"]["metadata"] = {"clusterName": "production"}
+        processors = render(configured)["processors"]
+        for name, (_, _, expected) in cases.items():
+            with self.subTest(target=name):
+                attributes = {a["key"]: a["value"] for a in processors[f"resource/{PREFIX}{name}"]["attributes"]}
+                self.assertEqual({key: attributes.get(key) for key in expected}, expected)
+
+    def test_structured_instance_id_attributes_yield_to_resource_attributes(self):
+        item = dict(target(resourceAttributes={"k8s.workload.name": "orders-primary", "cloud.region": "eu-west-1"}),
+                    instanceId={"kubernetes": {"attributes": {"k8s.cluster.name": "production"}}})
+        item["host"] = "orders-db.databases.svc"
+        processor = render(values(item))["processors"][f"resource/{PREFIX}orders"]
+        attributes = {a["key"]: a["value"] for a in processor["attributes"]}
+        self.assertEqual(attributes["k8s.workload.name"], "orders-primary")
+        self.assertEqual(attributes["cloud.region"], "eu-west-1")
+        # The identity is derived from instanceId alone.
+        self.assertEqual(attributes["cx.db.instance.id"], "production/databases/orders-db")
+
+    def test_structured_aws_instance_id_enables_the_rds_catalog_lookup(self):
+        aws = {"aws": {"attributes": {"region": "eu-west-1", "account": "311141556446", "resource.id": "orders-1"}}}
+        item = dict(target(), host="orders.db.example.com", instanceId=aws)
+        config = render(values(item))
+        receivers = config["receivers"]
+        details = receivers[f"sql_query/{PREFIX}orders_details"]["queries"][0]["sql"]
+        self.assertIn("aurora_db_instance_identifier()", details)
+        self.assertIn("'orders-1') AS rds_instance_identifier", details)
+        self.assertIn("'eu-west-1') AS rds_region", details)
+        self.assertEqual(receivers[f"postgresql/{PREFIX}orders_queries"]["exclude_databases"], ["rdsadmin"])
+        identity = config["processors"][f"resource/{PREFIX}orders_catalog_identity"]["attributes"]
+        self.assertEqual(identity, [{"key": "cx.db.instance.id", "value": "orders-1", "action": "upsert"}])
+
+    def test_invalid_structured_instance_ids_fail_before_deploy(self):
+        account = "311141556446"
+        suffix = "abcdefghijkl.eu-west-1.rds.amazonaws.com"
+        cases = {
+            "empty": {},
+            "neither enabled": {"aws": {"enabled": False, "arn": f"arn:aws:rds:eu-west-1:{account}:db:orders"}},
+            "both enabled": {"aws": {"arn": f"arn:aws:rds:eu-west-1:{account}:db:orders"}, "kubernetes": {}},
+            "no aws source": {"aws": {"enabled": True}},
+            "two aws sources": {"aws": {"arn": f"arn:aws:rds:eu-west-1:{account}:db:orders",
+                                        "endpoint": {"value": f"orders.{suffix}", "account": account}}},
+            "cluster arn": {"aws": {"arn": f"arn:aws:rds:eu-west-1:{account}:cluster:orders"}},
+            "cluster endpoint": {"aws": {"endpoint": {"value": f"orders.cluster-{suffix}", "account": account}}},
+            "host is not an RDS endpoint": {"aws": {"endpoint": {"account": account}}},
+            "numeric account": {"aws": {"endpoint": {"value": f"orders.{suffix}", "account": int(account)}}},
+            "missing account": {"aws": {"endpoint": {"value": f"orders.{suffix}"}}},
+            "partial attributes": {"aws": {"attributes": {"region": "eu-west-1", "account": account}}},
+            "unknown kubernetes attribute": {"kubernetes": {"attributes": {"k8s.statefulset.name": "orders"}}},
+            "no cluster name": {"kubernetes": {"attributes": {"k8s.namespace.name": "databases", "k8s.workload.name": "orders"}}},
+            "host without namespace": {"kubernetes": {"attributes": {"k8s.cluster.name": "production"}}},
+        }
+        for name, instance in cases.items():
+            item = dict(target(), instanceId=instance)
+            with self.subTest(case=name), self.assertRaises(ValueError):
+                render(values(item))
+
     def test_auth_applies_to_every_receiver_for_each_target(self):
         features = {
             "querySamples": {"enabled": True}, "topQueries": {"enabled": True}, "catalog": {"enabled": True},

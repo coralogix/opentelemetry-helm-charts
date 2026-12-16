@@ -29,14 +29,14 @@ presets:
         username: otel
         auth:
           password: ${env:ORDERS_DB_PASSWORD}
-        instanceId: production/databases/orders-db
+        # Derives production/databases/orders-db and the k8s.* attributes; namespace and workload come from host.
+        instanceId:
+          kubernetes:
+            attributes:
+              k8s.cluster.name: production
         databases: [orders, billing]
         tls:
           insecure: true
-        resourceAttributes:
-          k8s.cluster.name: production
-          k8s.namespace.name: databases
-          k8s.statefulset.name: orders-db
         # Install config/db-monitoring/postgresql-explain.sql in orders and billing to get estimated plans.
         receivers:
           schema:
@@ -48,8 +48,11 @@ presets:
         auth:
           aws_iam:
             region: us-east-1
-        # Stable target ID and fallback for catalog records.
-        instanceId: inventory
+        # Derives the instance ID (inventory), region and account from the instance endpoint in host.
+        instanceId:
+          aws:
+            endpoint:
+              account: "123456789012"
         connectDatabase: inventory
         tls:
           ca_file: /etc/rds-certs/global-bundle.pem
