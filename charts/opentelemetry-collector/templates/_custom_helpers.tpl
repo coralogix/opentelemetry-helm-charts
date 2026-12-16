@@ -13,6 +13,9 @@ Create an identifier for multiline logs configuration.
 {{- if .containerName }}
 {{- $key = printf "%s%s" $key .containerName.value }}
 {{- end }}
+{{- if .stream }}
+{{- $key = printf "%s_%s" (trimSuffix "_" $key) .stream | trimPrefix "_" }}
+{{- end }}
 {{- $key | trimSuffix "_" }}
 {{- end -}}
 
@@ -32,6 +35,9 @@ Create a filter expression for multiline logs configuration.
 {{- if .containerName }}
 {{- $useRegex := eq (toString .containerName.useRegex | default "false") "true" }}
 {{- $expr = cat $expr "(resource[\"k8s.container.name\"])" (ternary "matches" "==" $useRegex) (quote .containerName.value) "&&" }}
+{{- end }}
+{{- if .stream }}
+{{- $expr = cat $expr "(attributes[\"log.iostream\"])" "==" (quote .stream) "&&" }}
 {{- end }}
 {{- $expr | trimSuffix "&&" | trim }}
 {{- end -}}
