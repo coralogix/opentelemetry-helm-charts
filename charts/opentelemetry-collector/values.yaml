@@ -332,6 +332,16 @@ presets:
     enabled: true
     serviceLabels: []
     serviceAnnotations: []
+  # Drops eBPF profiles of host processes, the ones outside any container (kubelet,
+  # containerd, containerd-shim-*, systemd, kernel threads). They carry no container.id,
+  # so they map to no Pod, and every containerd shim becomes its own service. The filter
+  # runs right after memory_limiter, before the Kubernetes lookups. Only eBPF profiler
+  # output is filtered; profiles from SDK profilers are always kept. Applies only when
+  # `presets.profilesCollection` and `presets.profilesK8sAttributes` are enabled, so hosts
+  # and ECS, which run without Kubernetes attributes, keep every process.
+  # Set `enabled: false` to keep host processes.
+  profilesHostProcessFilter:
+    enabled: true
   # Selects which workloads are profiled, by the annotations of their Kubernetes Pod.
   # Only eBPF profiler output is filtered: every condition is scoped to the profiler's
   # instrumentation scope, so profiles from SDK profilers pass through untouched.

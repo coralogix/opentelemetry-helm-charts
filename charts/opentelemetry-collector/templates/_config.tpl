@@ -276,6 +276,9 @@ Build config file for daemonset OpenTelemetry Collector
 {{- if and (.Values.presets.profilesK8sAttributes.enabled) (.Values.presets.profilesCollection.enabled) }}
 {{- $config = (include "opentelemetry-collector.applyProfilesK8sAttributesConfig" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
+{{- if and .Values.presets.profilesHostProcessFilter.enabled .Values.presets.profilesCollection.enabled .Values.presets.profilesK8sAttributes.enabled }}
+{{- $config = (include "opentelemetry-collector.applyProfilesHostProcessFilterConfig" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- end }}
 {{- if .Values.presets.profilesAnnotationFilter.enabled }}
 {{- $config = (include "opentelemetry-collector.applyProfilesAnnotationFilterConfig" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
@@ -393,6 +396,9 @@ Build config file for deployment OpenTelemetry Collector
 {{- end }}
 {{- if and (.Values.presets.profilesK8sAttributes.enabled) (.Values.presets.profilesCollection.enabled) }}
 {{- $config = (include "opentelemetry-collector.applyProfilesK8sAttributesConfig" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- end }}
+{{- if and .Values.presets.profilesHostProcessFilter.enabled .Values.presets.profilesCollection.enabled .Values.presets.profilesK8sAttributes.enabled }}
+{{- $config = (include "opentelemetry-collector.applyProfilesHostProcessFilterConfig" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
 {{- if .Values.presets.profilesAnnotationFilter.enabled }}
 {{- $config = (include "opentelemetry-collector.applyProfilesAnnotationFilterConfig" (dict "Values" $data "config" $config) | fromYaml) }}
@@ -1082,6 +1088,43 @@ entries, then the filter's matched annotations — deduped by tag_name, first en
 {{- $profilesProcessors = without $profilesProcessors "filter/profiles_annotations" }}
 {{- end }}
 {{- $_ := set $config.service.pipelines.profiles "processors" (append $profilesProcessors "filter/profiles_annotations" | uniq) }}
+{{- end }}
+{{- $config | toYaml }}
+{{- end }}
+
+{{- define "opentelemetry-collector.profilesHostProcessFilterConfig" -}}
+processors:
+  # Drops eBPF profiles of host processes (kubelet, containerd, containerd-shim-*, systemd,
+  # kernel threads): they carry no container.id, so they map to no Pod, and every containerd
+  # shim becomes its own service. Scoped to the eBPF profiler's instrumentation scope, so
+  # profiles from SDK profilers, which may also lack container.id, are kept.
+  filter/profiles_host_processes:
+    error_mode: ignore
+    profiles:
+      profile:
+        - 'instrumentation_scope.name == "go.opentelemetry.io/ebpf-profiler" and resource.attributes["container.id"] == nil'
+{{- end }}
+
+{{- define "opentelemetry-collector.applyProfilesHostProcessFilterConfig" -}}
+{{- $config := mustMergeOverwrite (include "opentelemetry-collector.profilesHostProcessFilterConfig" .Values | fromYaml) .config }}
+{{- if $config.service.pipelines.profiles }}
+{{- $profilesProcessors := $config.service.pipelines.profiles.processors | default (list) }}
+{{- if not (has "filter/profiles_host_processes" $profilesProcessors) }}
+{{- /* insert right after memory_limiter, before the Kubernetes lookups that can't map host processes to a Pod */}}
+{{- $withFilter := list }}
+{{- $inserted := false }}
+{{- range $processor := $profilesProcessors }}
+{{- $withFilter = append $withFilter $processor }}
+{{- if and (eq $processor "memory_limiter") (not $inserted) }}
+{{- $withFilter = append $withFilter "filter/profiles_host_processes" }}
+{{- $inserted = true }}
+{{- end }}
+{{- end }}
+{{- if not $inserted }}
+{{- $withFilter = prepend $withFilter "filter/profiles_host_processes" }}
+{{- end }}
+{{- $_ := set $config.service.pipelines.profiles "processors" $withFilter }}
+{{- end }}
 {{- end }}
 {{- $config | toYaml }}
 {{- end }}

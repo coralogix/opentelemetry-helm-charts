@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.3 / 2026-12-16
+
+- [Feat] Add `presets.profilesHostProcessFilter`, enabled by default, which drops eBPF profiles of host processes (no `container.id`: kubelet, containerd, `containerd-shim-*`, systemd, kernel threads) through a new `filter/profiles_host_processes` processor placed right after `memory_limiter`. Host processes map to no Pod, and every containerd shim became its own profiling service. Only the eBPF profiler's instrumentation scope is filtered, so SDK profiles are kept. It applies only with `presets.profilesCollection` and `presets.profilesK8sAttributes` enabled, so hosts and ECS are unchanged. Set `presets.profilesHostProcessFilter.enabled: false` to keep host processes.
+
 ### v0.145.2 / 2026-12-15
 
 - [Feat] Add `presets.logsCollection.postgresql.enabled` to recombine multiline PostgreSQL server logs and route opted-in pods' stderr with the `cx.source.integration.type: db-logs` resource attribute.

@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.145.2
+    helm.sh/chart: opentelemetry-collector-0.145.3
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.167.0"
@@ -36,6 +36,12 @@ data:
             and metric.name != "container_fs_writes_bytes_total" and metric.name != "container_fs_reads_bytes_total"
             and metric.name != "container_fs_usage_bytes" and metric.name != "container_cpu_cfs_throttled_periods_total"
             and metric.name != "container_cpu_cfs_periods_total")
+      filter/profiles_host_processes:
+        error_mode: ignore
+        profiles:
+          profile:
+          - instrumentation_scope.name == "go.opentelemetry.io/ebpf-profiler" and resource.attributes["container.id"]
+            == nil
       k8s_attributes:
         extract:
           metadata:
