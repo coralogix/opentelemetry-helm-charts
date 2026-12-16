@@ -23,7 +23,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: b18c188c16f0a7c19bbe7b548c440262380d871e0285e3eb634cd548d84dc8d3
+        checksum/config: 20af305afdc3026b4af3cc15a736ebd9dd71aea8ce77b1eb7c2e45f4d0ae60bc
       labels:
         helm.sh/chart: opentelemetry-ebpf-instrumentation-0.1.31
         app.kubernetes.io/name: opentelemetry-ebpf-instrumentation

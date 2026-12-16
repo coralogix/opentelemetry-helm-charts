@@ -450,25 +450,33 @@ presets:
   ## `config.data.routes.ignored_patterns` list. Matching requests are dropped from traces and
   ## metrics, on both the server and the client side; set `config.data.routes.ignore_mode` to
   ## `traces` (or `metrics`) to drop them from one signal only. That mode applies to every ignored
-  ## pattern, including your own. A pattern matches the whole URL path, and a trailing `/*` also
-  ## matches the path without it and everything under it: `/health/*` matches `/health` and
-  ## `/health/live` but not `/healthcheck`.
+  ## pattern, including your own. A pattern matches the whole URL path (gRPC requests match on
+  ## their method path), and a trailing `/*` also matches the path without it and everything under
+  ## it: `/health/*` matches `/health` and `/health/live` but not `/api/health`.
   healthRouteExclusion:
     # -- Drops requests to the paths in `patterns` from traces and metrics.
     enabled: true
-    # -- URL path patterns of health check and metrics endpoints. Generic paths such as
-    # `/ping`, `/status`, `/ready` and `/live` are left out, since they are often application
-    # endpoints.
+    # -- URL path patterns of health check, liveness, readiness, ping and metrics endpoints.
+    # `/status` is left out, since it is often an application endpoint.
     patterns:
       - /health/*
       - /healthz/*
+      - /healthcheck/*
       - /livez/*
+      - /live/*
+      - /liveness/*
       - /readyz/*
+      - /ready/*
+      - /readiness/*
+      - /ping
+      - /alive
+      - /heartbeat
       - /actuator/health/*
       - /actuator/prometheus
       - /metrics
       - /-/healthy
       - /-/ready
+      - /grpc.health.v1.Health/*
 
 # -- Enable creation of ServiceMonitor for scraping of prometheus HTTP endpoint
 serviceMonitor:

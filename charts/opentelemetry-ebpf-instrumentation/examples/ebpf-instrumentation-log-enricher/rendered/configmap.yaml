@@ -96,10 +96,19 @@ data:
       ignored_patterns:
       - /health/*
       - /healthz/*
+      - /healthcheck/*
       - /livez/*
+      - /live/*
+      - /liveness/*
       - /readyz/*
+      - /ready/*
+      - /readiness/*
+      - /ping
+      - /alive
+      - /heartbeat
       - /actuator/health/*
       - /actuator/prometheus
       - /metrics
       - /-/healthy
       - /-/ready
+      - /grpc.health.v1.Health/*
