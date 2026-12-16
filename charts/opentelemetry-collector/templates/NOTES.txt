@@ -19,6 +19,15 @@
 {{- fail "[ERROR] presets.dbMonitoring is not suitable for daemonset mode. Every node would query the same databases. Please use deployment or statefulset mode." }}
 {{- end }}
 
+{{- if (.Values.presets.logsCollection.postgresql | default dict).enabled }}
+{{- if ne .Values.mode "daemonset" }}
+{{- fail "[ERROR] presets.logsCollection.postgresql requires daemonset mode." }}
+{{- end }}
+{{- if not (and .Values.presets.logsCollection.enabled .Values.presets.kubernetesAttributes.enabled .Values.configMap.create) }}
+{{- fail "[ERROR] presets.logsCollection.postgresql requires presets.logsCollection.enabled, presets.kubernetesAttributes.enabled and configMap.create." }}
+{{- end }}
+{{- end }}
+
 {{- if .Values.presets.kubernetesResources.enabled }}
 {{- if eq .Values.mode "daemonset"}}
 {{- fail "Kubernetes Resources preset is not suitable for daemonset mode. Please use statefulset or deployment mode."}}
