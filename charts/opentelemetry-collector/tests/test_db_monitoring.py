@@ -1152,7 +1152,9 @@ class TestPostgresqlStderr(unittest.TestCase):
     def test_instance_id_uses_the_owning_workload_of_any_kind(self):
         self.log_values["presets"]["logsCollection"]["postgresql"] = {"enabled": True}
         self.log_values["presets"]["metadata"] = {"clusterName": "production"}
-        config = render(self.log_values)
+        rendered = render(self.log_values)
+        # Only the stderr transform: the agent's other components need node env vars to validate.
+        config = {"processors": {"transform/postgresql_stderr": rendered["processors"]["transform/postgresql_stderr"]}}
         cases = {
             "statefulset": ({"k8s.statefulset.name": "orders-db"}, "production/databases/orders-db"),
             "deployment": ({"k8s.deployment.name": "orders-db"}, "production/databases/orders-db"),
