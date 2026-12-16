@@ -2,7 +2,7 @@
 
 ## OpenTelemetry eBPF Instrumentation
 
-### v0.1.31 / 2026-12-15
+### v0.1.31 / 2026-12-16
 
 - [Change] Drop health check and metrics scrape requests (`/health`, `/healthz`, `/healthcheck`, `/livez`, `/live`, `/liveness`, `/readyz`, `/ready`, `/readiness` and their subpaths, `/ping`, `/alive`, `/heartbeat`, `/actuator/health/*`, `/actuator/prometheus`, `/metrics`, `/-/healthy`, `/-/ready` and gRPC health checks) from traces and metrics by default through the new `presets.healthRouteExclusion` preset, which appends its `patterns` to `config.data.routes.ignored_patterns` (with `preset: application` only). Request rate, latency and span counts of services that receive probes or scrapes change accordingly. Set `config.data.routes.ignore_mode: traces` to keep these requests in metrics, or disable the preset to keep them everywhere
 
