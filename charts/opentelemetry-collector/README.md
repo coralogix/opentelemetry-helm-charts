@@ -255,8 +255,12 @@ instanceId:
 - `cx.db.instance.id` and `aws.rds.db_instance_identifier` are the RDS instance identifier.
 - `cloud.provider`, `cloud.platform`, `cloud.region`, and `cloud.account.id` are set from
   the same source.
-- `endpoint` must be an instance endpoint. For a cluster, proxy, or custom endpoint, use
-  `arn` or `attributes` to name the instance.
+- `endpoint` and `arn` must name a DB instance. Infrastructure Explorer shows one entity
+  per instance, and finds the data by `cx.db.instance.id`.
+- **Aurora:** add one target per instance, with its instance endpoint (for example
+  `orders-1.abcdefghijkl.eu-west-1.rds.amazonaws.com`). Do not use a cluster writer or
+  reader endpoint: it moves to another instance on failover or load balancing, while the
+  identity stays fixed, so data would be reported under the wrong instance.
 - The catalog looks up the AWS instance ID and engine as it does for `auth.aws_iam`
   targets, and falls back to the configured instance. Password authentication works too.
 
