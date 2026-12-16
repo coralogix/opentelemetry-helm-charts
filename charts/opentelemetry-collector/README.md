@@ -265,6 +265,45 @@ instanceId:
   Do not use a cluster writer or reader endpoint: it moves to another instance on
   failover or load balancing, while the identity stays fixed, so data would be reported
   under the wrong instance.
+
+For example, an Aurora PostgreSQL cluster `orders` with a writer `orders-1` and a reader
+`orders-2`:
+
+```yaml
+presets:
+  dbMonitoring:
+    enabled: true
+    postgresql:
+      - name: orders-1
+        host: orders-1.abcdefghijkl.eu-west-1.rds.amazonaws.com  # Instance endpoint, not orders.cluster-...
+        username: otel
+        auth:
+          aws_iam:
+            region: eu-west-1
+        instanceId:
+          aws:
+            endpoint:
+              account: "123456789012"  # Region and instance ID come from host.
+        databases: [orders]
+        tls:
+          ca_file: /etc/rds-certs/global-bundle.pem
+      - name: orders-2
+        host: orders-2.abcdefghijkl.eu-west-1.rds.amazonaws.com
+        username: otel
+        auth:
+          aws_iam:
+            region: eu-west-1
+        instanceId:
+          aws:
+            endpoint:
+              account: "123456789012"
+        databases: [orders]
+        tls:
+          ca_file: /etc/rds-certs/global-bundle.pem
+```
+
+Each instance shows as its own database in Infrastructure Explorer, and its data stays
+with it after a failover. When you add or remove a reader, add or remove its target.
 - The catalog looks up the AWS instance ID and engine as it does for `auth.aws_iam`
   targets, and falls back to the configured instance. Password authentication works too.
 
