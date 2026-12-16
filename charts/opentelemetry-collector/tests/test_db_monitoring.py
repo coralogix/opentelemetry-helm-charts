@@ -1144,6 +1144,34 @@ class TestPostgresqlStderr(unittest.TestCase):
         self.assertIn('set(attributes["cx.source.integration.type"], "db-logs")',
                       config["processors"][processor]["log_statements"][0]["statements"])
 
+    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
+    def test_instance_id_uses_the_owning_workload_of_any_kind(self):
+        self.log_values["presets"]["logsCollection"]["postgresql"] = {"enabled": True}
+        self.log_values["presets"]["metadata"] = {"clusterName": "production"}
+        config = render(self.log_values)
+        pipeline = {"processors": ["transform/postgresql_stderr"]}
+        base = {"k8s.namespace.name": "databases"}
+        cases = {
+            "statefulset": ({"k8s.statefulset.name": "orders-db"}, "orders-db"),
+            "deployment": ({"k8s.deployment.name": "orders-db"}, "orders-db"),
+            "daemonset": ({"k8s.daemonset.name": "orders-db"}, "orders-db"),
+            "bare pod": ({}, None),
+        }
+        inputs = [{"case": name, "resource": base | owner} for name, (owner, _) in cases.items()]
+        operators = [{"type": "json_parser", "parse_to": "attributes"},
+                     {"type": "move", "from": "attributes.resource", "to": "resource"}]
+        resources = collect_logs(config, pipeline, inputs, operators, resources=True)
+        seen = {}
+        for resource in resources:
+            attrs = {a["key"]: a["value"].get("stringValue") for a in resource.get("attributes", [])}
+            owner = {k: v for k, v in attrs.items() if k.endswith(("set.name", "deployment.name"))}
+            name = next(n for n, (o, _) in cases.items() if o == owner)
+            seen[name] = (attrs.get("k8s.workload.name"), attrs.get("cx.db.instance.id"))
+        for name, (_, workload) in cases.items():
+            with self.subTest(case=name):
+                expected = (workload, f"production/databases/{workload}" if workload else None)
+                self.assertEqual(seen.get(name), expected)
+
     def test_requires_daemonset_and_kubernetes_attributes(self):
         self.log_values["presets"]["logsCollection"]["postgresql"] = {"enabled": True}
         self.log_values["mode"] = "deployment"

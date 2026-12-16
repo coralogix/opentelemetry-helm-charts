@@ -5625,10 +5625,15 @@ processors:
           - set(attributes["db.system.name"], "postgresql")
           - set(attributes["cx.source.integration.type"], "db-logs")
           - set(cache["cluster"], Coalesce([attributes["k8s.cluster.name"], {{ $cluster | quote }}]))
+          # The pod's owning workload, whatever its kind; dbMonitoring's instanceId.kubernetes uses the same name.
           - >-
-            set(attributes["cx.db.instance.id"], Concat([cache["cluster"], attributes["k8s.namespace.name"], attributes["k8s.statefulset.name"]], "/"))
+            set(attributes["k8s.workload.name"], Coalesce([attributes["k8s.statefulset.name"], attributes["k8s.deployment.name"],
+            attributes["k8s.daemonset.name"]]))
+            where attributes["k8s.workload.name"] == nil
+          - >-
+            set(attributes["cx.db.instance.id"], Concat([cache["cluster"], attributes["k8s.namespace.name"], attributes["k8s.workload.name"]], "/"))
             where attributes["cx.db.instance.id"] == nil and cache["cluster"] != "" and
-            attributes["k8s.namespace.name"] != nil and attributes["k8s.statefulset.name"] != nil
+            attributes["k8s.namespace.name"] != nil and attributes["k8s.workload.name"] != nil
       - context: log
         statements:
           - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\d{4}-\\d{2}-\\d{2} \\S+ \\S+ \\[\\d+\\] (?P<sqlstate>[0-9A-Z]{5}) (?:.*? (?P<queryid>-?\\d+) )?(?P<severity>[A-Z]+):"), "upsert") where IsString(log.body)'

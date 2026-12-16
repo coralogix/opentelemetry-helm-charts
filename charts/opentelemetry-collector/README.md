@@ -225,7 +225,7 @@ It disables the OTLP receiver, Service, and OTLP ports, and uses one replica wit
   Set `tls.insecure: true` only for a connection that does not use TLS. The settings apply
   to both native PostgreSQL and SQL receivers.
 - **`resourceAttributes`**: metadata that describes the database, such as
-  `k8s.cluster.name`, `k8s.namespace.name`, `k8s.statefulset.name`, or cloud attributes.
+  `k8s.cluster.name`, `k8s.namespace.name`, `k8s.workload.name`, or cloud attributes.
   Database pipelines do not use the collector's host enrichment processors. The preset
   sets `db.system.name`, `server.address`, `server.port`, and `cx.db.instance.id` from
   the connection and identity fields.
@@ -645,10 +645,11 @@ presets:
 The receiver applies multiline rules before Kubernetes annotation enrichment.
 The processing pipeline preserves the recombined message body and parses
 severity, SQLSTATE and query ID when the prefix matches. For a StatefulSet, it
-adds `cx.db.instance.id` in the form
-`<cluster>/<namespace>/<statefulset>` when the cluster name is available.
-Use the same value as `instanceId` on the corresponding database monitoring
-target.
+sets `k8s.workload.name` to the pod's StatefulSet, Deployment, or DaemonSet, and adds `cx.db.instance.id` in the form
+`<cluster>/<namespace>/<workload>` when the cluster name is available. Use
+`instanceId.kubernetes` on the corresponding database monitoring target to get
+the same value. A pod without one of these owners, such as a pod an operator
+creates directly, gets no `cx.db.instance.id`.
 
 Use the existing **maxRecombineLogSize** and **maxBatchSize** values under
 **presets.logsCollection** to control how much data the Collector recombines in
