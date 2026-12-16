@@ -2781,6 +2781,16 @@
             }
           }
         },
+        "profilesHostProcessFilter": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "Drops eBPF profiles of host processes, which carry no container.id (kubelet, containerd, containerd-shim-*, systemd, kernel threads). Applies only with profilesCollection and profilesK8sAttributes enabled.",
+              "type": "boolean"
+            }
+          }
+        },
         "profilesAnnotationFilter": {
           "type": "object",
           "additionalProperties": false,

@@ -1175,6 +1175,29 @@ presets:
     enabled: true
 ```
 
+### Configuration for the profiles host process filter preset
+
+The `presets.profilesHostProcessFilter` preset is enabled by default and drops
+eBPF profiles of host processes. Host processes are the ones outside any
+container (kubelet, containerd, `containerd-shim-*`, systemd, kernel
+threads): they carry no `container.id`, so they map to no Pod, and every
+containerd shim would become its own service. The
+`filter/profiles_host_processes` processor runs right after `memory_limiter`,
+before the Kubernetes lookups. Like the annotation filter, it only matches the
+eBPF profiler's instrumentation scope, so SDK profiles are kept.
+
+It applies only when `presets.profilesCollection` and
+`presets.profilesK8sAttributes` are both enabled. Hosts and ECS run with
+`profilesK8sAttributes` disabled, so nothing is dropped there.
+
+To keep host processes:
+
+```yaml
+presets:
+  profilesHostProcessFilter:
+    enabled: false
+```
+
 ### Configuration for the profiles annotation filter preset
 
 The `presets.profilesAnnotationFilter` preset selects which workloads are

@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.145.2
+    helm.sh/chart: opentelemetry-collector-0.145.3
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.167.0"
@@ -69,6 +69,12 @@ data:
           profile:
           - instrumentation_scope.name == "go.opentelemetry.io/ebpf-profiler" and resource.attributes["k8s.annotation.profiling.coralogix.com/enabled"]
             != "true"
+      filter/profiles_host_processes:
+        error_mode: ignore
+        profiles:
+          profile:
+          - instrumentation_scope.name == "go.opentelemetry.io/ebpf-profiler" and resource.attributes["container.id"]
+            == nil
       k8s_attributes/profiles:
         extract:
           annotations:
@@ -260,6 +266,7 @@ data:
           - coralogix
           processors:
           - memory_limiter
+          - filter/profiles_host_processes
           - resource/metadata
           - k8s_attributes/profiles
           - transform/profiles
