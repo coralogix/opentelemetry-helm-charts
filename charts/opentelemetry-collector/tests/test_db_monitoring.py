@@ -628,6 +628,89 @@ class DbMonitoringTests(unittest.TestCase):
             with self.subTest(case=name), self.assertRaises(ValueError):
                 render(values(item))
 
+    def test_structured_aws_identity_rejects_hosts_that_move_between_instances(self):
+        account = "311141556446"
+        suffix = "abcdefghij.eu-west-1.rds.amazonaws.com"
+        identities = {
+            "arn": {"aws": {"arn": f"arn:aws:rds:eu-west-1:{account}:db:orders-1"}},
+            "attributes": {"aws": {"attributes": {"region": "eu-west-1", "account": account, "resource.id": "orders-1"}}},
+            "endpoint value": {"aws": {"endpoint": {"value": f"orders-1.{suffix}", "account": account}}},
+        }
+        hosts = {
+            "writer": f"orders.cluster-{suffix}",
+            "reader": f"orders.cluster-ro-{suffix}",
+            "custom": f"analytics.cluster-custom-{suffix}",
+            "proxy": f"orders.proxy-{suffix}",
+            "proxy endpoint": f"reads.endpoint.proxy-{suffix}",
+            "another instance": f"orders-2.{suffix}",
+        }
+        for identity_name, instance in identities.items():
+            for host_name, host in hosts.items():
+                item = dict(target(), host=host, instanceId=instance)
+                with self.subTest(identity=identity_name, host=host_name), self.assertRaises(ValueError):
+                    render(values(item))
+            # The instance's own endpoint and custom DNS names still work.
+            for host in [f"orders-1.{suffix}".upper() + ".", "orders.db.example.com"]:
+                with self.subTest(identity=identity_name, host=host):
+                    item = dict(target(), host=host, instanceId=instance)
+                    attributes = render(values(item))["processors"][f"resource/{PREFIX}orders"]["attributes"]
+                    self.assertIn({"key": "cx.db.instance.id", "value": "orders-1", "action": "upsert"}, attributes)
+
+    def test_structured_aws_catalog_fallbacks_follow_resource_attributes(self):
+        overrides = {"cloud.region": "us-east-1", "aws.rds.db_instance_identifier": "orders-primary"}
+        item = dict(target(resourceAttributes=overrides), host="orders-1.abcdefghij.eu-west-1.rds.amazonaws.com",
+                    instanceId={"aws": {"endpoint": {"account": "311141556446"}}})
+        config = render(values(item))
+        attributes = {a["key"]: a["value"] for a in config["processors"][f"resource/{PREFIX}orders"]["attributes"]}
+        self.assertEqual({key: attributes[key] for key in overrides}, overrides)
+        self.assertEqual(attributes["cx.db.instance.id"], "orders-1")
+        for kind in ["details", "schema_postgres"]:
+            with self.subTest(kind=kind):
+                sql = config["receivers"][f"sql_query/{PREFIX}orders_{kind}"]["queries"][0]["sql"]
+                self.assertIn("'us-east-1') AS rds_region", sql)
+                self.assertNotIn("'eu-west-1'", sql)
+        details = config["receivers"][f"sql_query/{PREFIX}orders_details"]["queries"][0]["sql"]
+        self.assertIn("'orders-primary') AS rds_instance_identifier", details)
+        identity = config["processors"][f"resource/{PREFIX}orders_catalog_identity"]["attributes"]
+        self.assertEqual(identity, [{"key": "cx.db.instance.id", "value": "orders-1", "action": "upsert"}])
+
+    def test_catalog_fallbacks_escape_quotes_from_resource_attributes(self):
+        item = dict(target(resourceAttributes={"aws.rds.db_instance_identifier": "order's"}),
+                    host="orders.db.example.com",
+                    instanceId={"aws": {"attributes": {"region": "eu-west-1", "account": "311141556446",
+                                                       "resource.id": "orders-1"}}})
+        details = render(values(item))["receivers"][f"sql_query/{PREFIX}orders_details"]["queries"][0]["sql"]
+        self.assertIn("'order''s') AS rds_instance_identifier", details)
+
+    def test_structured_aws_resource_id_must_be_an_instance_identifier(self):
+        for resource_id in ["order's", "Orders", "1orders", "orders.db", ""]:
+            instance = {"aws": {"attributes": {"region": "eu-west-1", "account": "311141556446", "resource.id": resource_id}}}
+            item = dict(target(), host="orders.db.example.com", instanceId=instance)
+            with self.subTest(resource_id=resource_id), self.assertRaises(ValueError):
+                render(values(item))
+
+    def test_kubernetes_identity_conflicts_with_an_iam_rds_instance_endpoint(self):
+        iam = {"aws_iam": {"region": "eu-west-1"}}
+        host = "orders.abcdefghij.eu-west-1.rds.amazonaws.com"
+        kubernetes = {"kubernetes": {"attributes": {"k8s.cluster.name": "production", "k8s.namespace.name": "db",
+                                                    "k8s.statefulset.name": "pg"}}}
+        with self.assertRaises(ValueError):
+            render(values(dict(target(auth=iam), host=host, instanceId=kubernetes)))
+        # A string ID keeps the legacy catalog override, and password auth never had one.
+        config = render(values(dict(target("legacy", auth=iam), host=host),
+                               dict(target("password"), host=host, instanceId=kubernetes)))
+        identity = config["processors"][f"resource/{PREFIX}legacy_catalog_identity"]["attributes"]
+        self.assertEqual(identity, [{"key": "cx.db.instance.id", "value": "orders", "action": "upsert"}])
+        self.assertNotIn(f"resource/{PREFIX}password_catalog_identity", config["processors"])
+
+    def test_bare_service_host_uses_the_collector_namespace(self):
+        item = dict(target(), host="orders", instanceId={"kubernetes": {"attributes": {"k8s.cluster.name": "production"}}})
+        configured = values(item)
+        configured["namespaceOverride"] = "database"
+        attributes = {a["key"]: a["value"] for a in render(configured)["processors"][f"resource/{PREFIX}orders"]["attributes"]}
+        self.assertEqual(attributes["k8s.namespace.name"], "database")
+        self.assertEqual(attributes["cx.db.instance.id"], "production/database/orders")
+
     def test_auth_applies_to_every_receiver_for_each_target(self):
         features = {
             "querySamples": {"enabled": True}, "topQueries": {"enabled": True}, "catalog": {"enabled": True},

@@ -256,7 +256,11 @@ instanceId:
 - `cloud.provider`, `cloud.platform`, `cloud.region`, and `cloud.account.id` are set from
   the same source.
 - `endpoint` and `arn` must name a DB instance. Infrastructure Explorer shows one entity
-  per instance, and finds the data by `cx.db.instance.id`.
+  per instance, and finds the data by `cx.db.instance.id`. `attributes.resource.id` must
+  be an instance identifier: lowercase letters, digits, and hyphens, starting with a letter.
+- `host` must reach that instance. The chart rejects an RDS cluster, proxy, or custom
+  endpoint, or another instance's endpoint, for every source. Your own DNS names, such
+  as a CNAME to the instance endpoint, are accepted.
 - **RDS for PostgreSQL:** one target per DB instance, with its endpoint. A Multi-AZ
   instance deployment fails over behind the same endpoint and instance identifier, so
   the target stays correct.
@@ -305,7 +309,10 @@ presets:
 Each instance shows as its own database in Infrastructure Explorer, and its data stays
 with it after a failover. When you add or remove a reader, add or remove its target.
 - The catalog looks up the AWS instance ID and engine as it does for `auth.aws_iam`
-  targets, and falls back to the configured instance. Password authentication works too.
+  targets. When the lookup finds no region or instance, it falls back to the target's
+  `cloud.region` and `aws.rds.db_instance_identifier`, including any `resourceAttributes`
+  override, while `cx.db.instance.id` stays the configured instance. Password
+  authentication works too.
 
 **Kubernetes.** The identity is `<cluster>/<namespace>/<workload>`, the same form that
 the [PostgreSQL stderr logs](#postgresql-server-logs) use, so logs and DB monitoring
@@ -327,7 +334,8 @@ instanceId:
 
 - A host of the form `<service>.<namespace>`, `<service>.<namespace>.svc`, or
   `<service>.<namespace>.svc.<domain>` gives the namespace, and the Service name is
-  taken as the StatefulSet name. A bare `<service>` host uses the release namespace.
+  taken as the StatefulSet name. A bare `<service>` host uses the collector's namespace
+  (`namespaceOverride`, or else the release namespace).
 - The ID links to the logs only when it names the pod's real workload. Set the
   workload attribute when the Service is named differently from the workload, for
   example a headless Service or an operator's `-primary` or `-rw` Service, or when the
@@ -335,6 +343,8 @@ instanceId:
 - For other hosts, such as an IP address or a pod DNS name, set
   `k8s.namespace.name` and a workload attribute.
 - The preset sets `k8s.cluster.name`, `k8s.namespace.name`, and the workload attribute.
+- For an `auth.aws_iam` target on an RDS instance endpoint, use `aws`. The chart rejects
+  `kubernetes` there, because the catalog would identify the target as the RDS instance.
 
 ##### Collection and schedules
 
