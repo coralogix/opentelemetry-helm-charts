@@ -183,10 +183,12 @@ presets:
     #   #     #   resource.id: orders
     #   #   kubernetes:                  # cx.db.instance.id is <cluster>/<namespace>/<workload>.
     #   #     enabled: false
-    #   #     attributes:                # Each one is optional.
+    #   #     attributes:                # Each one is optional; set at most one workload.
     #   #       k8s.cluster.name: production   # Default: presets.metadata.clusterName.
     #   #       k8s.namespace.name: databases  # Default: from host <service>.<namespace>[.svc...].
-    #   #       k8s.workload.name: orders-db   # Default: from host <service>.<namespace>[.svc...].
+    #   #       k8s.statefulset.name: orders-db  # Default: the host's <service>, as a StatefulSet.
+    #   #       # k8s.deployment.name: orders-db
+    #   #       # k8s.daemonset.name: orders-db
     #   connectDatabase: postgres        # Default: postgres.
     #   databases: [orders, billing]     # Default: [connectDatabase].
     #   collectionInterval: 5m           # Optional override for metrics and native samples.
@@ -210,7 +212,7 @@ presets:
     #   resourceAttributes:              # Metadata for the database, not the collector.
     #     k8s.cluster.name: production
     #     k8s.namespace.name: databases
-    #     k8s.workload.name: orders-db
+    #     k8s.statefulset.name: orders-db
     #     # cx.aws.rds.engine: postgres  # Catalog fallback for standard RDS.
     #     # cloud.account.id: "123456789012"  # AWS account of an RDS or Aurora database.
     #   metrics: {enabled: true}         # Includes health and per-database table metrics.

@@ -225,7 +225,7 @@ It disables the OTLP receiver, Service, and OTLP ports, and uses one replica wit
   Set `tls.insecure: true` only for a connection that does not use TLS. The settings apply
   to both native PostgreSQL and SQL receivers.
 - **`resourceAttributes`**: metadata that describes the database, such as
-  `k8s.cluster.name`, `k8s.namespace.name`, `k8s.workload.name`, or cloud attributes.
+  `k8s.cluster.name`, `k8s.namespace.name`, `k8s.statefulset.name`, or cloud attributes.
   Database pipelines do not use the collector's host enrichment processors. The preset
   sets `db.system.name`, `server.address`, `server.port`, and `cx.db.instance.id` from
   the connection and identity fields.
@@ -309,7 +309,9 @@ with it after a failover. When you add or remove a reader, add or remove its tar
 
 **Kubernetes.** The identity is `<cluster>/<namespace>/<workload>`, the same form that
 the [PostgreSQL stderr logs](#postgresql-server-logs) use, so logs and DB monitoring
-data link to one instance. Each attribute is optional:
+data link to one instance. The workload is a StatefulSet, Deployment, or DaemonSet, set
+with its standard attribute. Each attribute is optional, and at most one workload
+attribute can be set:
 
 ```yaml
 host: orders-db.databases.svc.cluster.local
@@ -318,15 +320,21 @@ instanceId:
     attributes:
       k8s.cluster.name: production   # Default: presets.metadata.clusterName, then global.clusterName.
       k8s.namespace.name: databases  # Default: from host.
-      k8s.workload.name: orders-db   # Default: from host.
+      k8s.statefulset.name: orders-db  # Default: the host's <service>, as a StatefulSet.
+      # k8s.deployment.name: orders-db
+      # k8s.daemonset.name: orders-db
 ```
 
 - A host of the form `<service>.<namespace>`, `<service>.<namespace>.svc`, or
-  `<service>.<namespace>.svc.<domain>` gives the workload and namespace. A bare
-  `<service>` host uses the release namespace.
+  `<service>.<namespace>.svc.<domain>` gives the namespace, and the Service name is
+  taken as the StatefulSet name. A bare `<service>` host uses the release namespace.
+- The ID links to the logs only when it names the pod's real workload. Set the
+  workload attribute when the Service is named differently from the workload, for
+  example a headless Service or an operator's `-primary` or `-rw` Service, or when the
+  workload is a Deployment or DaemonSet.
 - For other hosts, such as an IP address or a pod DNS name, set
-  `k8s.namespace.name` and `k8s.workload.name`.
-- The preset sets `k8s.cluster.name`, `k8s.namespace.name`, and `k8s.workload.name`.
+  `k8s.namespace.name` and a workload attribute.
+- The preset sets `k8s.cluster.name`, `k8s.namespace.name`, and the workload attribute.
 
 ##### Collection and schedules
 
@@ -691,9 +699,10 @@ presets:
 
 The receiver applies multiline rules before Kubernetes annotation enrichment.
 The processing pipeline preserves the recombined message body and parses
-severity, SQLSTATE and query ID when the prefix matches. For a StatefulSet, it
-sets `k8s.workload.name` to the pod's StatefulSet, Deployment, or DaemonSet, and adds `cx.db.instance.id` in the form
-`<cluster>/<namespace>/<workload>` when the cluster name is available. Use
+severity, SQLSTATE and query ID when the prefix matches. It adds
+`cx.db.instance.id` in the form `<cluster>/<namespace>/<workload>` when the cluster
+name is available, where the workload is the pod's StatefulSet, Deployment, or
+DaemonSet. Use
 `instanceId.kubernetes` on the corresponding database monitoring target to get
 the same value. A pod without one of these owners, such as a pod an operator
 creates directly, gets no `cx.db.instance.id`.

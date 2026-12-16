@@ -211,7 +211,7 @@ data:
           key: k8s.namespace.name
           value: databases
         - action: upsert
-          key: k8s.workload.name
+          key: k8s.statefulset.name
           value: orders-db
         - action: upsert
           key: server.address

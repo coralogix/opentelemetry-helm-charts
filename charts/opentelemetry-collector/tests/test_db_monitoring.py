@@ -549,7 +549,7 @@ class DbMonitoringTests(unittest.TestCase):
                "cloud.account.id": account, "aws.rds.db_instance_identifier": "none-aurora-psql",
                "cx.db.instance.id": "none-aurora-psql"}
         kubernetes = {"k8s.cluster.name": "production", "k8s.namespace.name": "databases",
-                      "k8s.workload.name": "orders-db", "cx.db.instance.id": "production/databases/orders-db"}
+                      "k8s.statefulset.name": "orders-db", "cx.db.instance.id": "production/databases/orders-db"}
         cases = {
             "arn": ({"aws": {"enabled": True, "arn": f"arn:aws:rds:eu-west-1:{account}:db:none-aurora-psql"},
                      "kubernetes": {"enabled": False}}, "db.internal.example.com", aws),
@@ -562,9 +562,10 @@ class DbMonitoringTests(unittest.TestCase):
             "bare-service": ({"kubernetes": {"enabled": True}}, "orders-db",
                              kubernetes | {"k8s.namespace.name": "default", "cx.db.instance.id": "production/default/orders-db"}),
             "explicit": ({"kubernetes": {"attributes": {"k8s.cluster.name": "staging", "k8s.namespace.name": "data",
-                                                        "k8s.workload.name": "orders-postgresql"}}},
+                                                        "k8s.deployment.name": "orders-postgresql"}}},
                          "10.0.0.5", {"k8s.cluster.name": "staging", "k8s.namespace.name": "data",
-                                      "k8s.workload.name": "orders-postgresql", "cx.db.instance.id": "staging/data/orders-postgresql"}),
+                                      "k8s.deployment.name": "orders-postgresql", "k8s.statefulset.name": None,
+                                      "cx.db.instance.id": "staging/data/orders-postgresql"}),
         }
         targets = [dict(target(name), host=host, instanceId=instance) for name, (instance, host, _) in cases.items()]
         configured = values(*targets)
@@ -576,12 +577,12 @@ class DbMonitoringTests(unittest.TestCase):
                 self.assertEqual({key: attributes.get(key) for key in expected}, expected)
 
     def test_structured_instance_id_attributes_yield_to_resource_attributes(self):
-        item = dict(target(resourceAttributes={"k8s.workload.name": "orders-primary", "cloud.region": "eu-west-1"}),
+        item = dict(target(resourceAttributes={"k8s.statefulset.name": "orders-primary", "cloud.region": "eu-west-1"}),
                     instanceId={"kubernetes": {"attributes": {"k8s.cluster.name": "production"}}})
         item["host"] = "orders-db.databases.svc"
         processor = render(values(item))["processors"][f"resource/{PREFIX}orders"]
         attributes = {a["key"]: a["value"] for a in processor["attributes"]}
-        self.assertEqual(attributes["k8s.workload.name"], "orders-primary")
+        self.assertEqual(attributes["k8s.statefulset.name"], "orders-primary")
         self.assertEqual(attributes["cloud.region"], "eu-west-1")
         # The identity is derived from instanceId alone.
         self.assertEqual(attributes["cx.db.instance.id"], "production/databases/orders-db")
@@ -615,8 +616,11 @@ class DbMonitoringTests(unittest.TestCase):
             "numeric account": {"aws": {"endpoint": {"value": f"orders.{suffix}", "account": int(account)}}},
             "missing account": {"aws": {"endpoint": {"value": f"orders.{suffix}"}}},
             "partial attributes": {"aws": {"attributes": {"region": "eu-west-1", "account": account}}},
-            "unknown kubernetes attribute": {"kubernetes": {"attributes": {"k8s.statefulset.name": "orders"}}},
-            "no cluster name": {"kubernetes": {"attributes": {"k8s.namespace.name": "databases", "k8s.workload.name": "orders"}}},
+            "unknown kubernetes attribute": {"kubernetes": {"attributes": {"k8s.pod.name": "orders-0"}}},
+            "no cluster name": {"kubernetes": {"attributes": {"k8s.namespace.name": "databases", "k8s.statefulset.name": "orders"}}},
+            "two workloads": {"kubernetes": {"attributes": {"k8s.cluster.name": "production", "k8s.statefulset.name": "orders",
+                                                            "k8s.deployment.name": "orders"}}},
+            "non-semconv workload": {"kubernetes": {"attributes": {"k8s.cluster.name": "production", "k8s.workload.name": "orders"}}},
             "host without namespace": {"kubernetes": {"attributes": {"k8s.cluster.name": "production"}}},
         }
         for name, instance in cases.items():
@@ -1149,28 +1153,22 @@ class TestPostgresqlStderr(unittest.TestCase):
         self.log_values["presets"]["logsCollection"]["postgresql"] = {"enabled": True}
         self.log_values["presets"]["metadata"] = {"clusterName": "production"}
         config = render(self.log_values)
-        pipeline = {"processors": ["transform/postgresql_stderr"]}
-        base = {"k8s.namespace.name": "databases"}
         cases = {
-            "statefulset": ({"k8s.statefulset.name": "orders-db"}, "orders-db"),
-            "deployment": ({"k8s.deployment.name": "orders-db"}, "orders-db"),
-            "daemonset": ({"k8s.daemonset.name": "orders-db"}, "orders-db"),
+            "statefulset": ({"k8s.statefulset.name": "orders-db"}, "production/databases/orders-db"),
+            "deployment": ({"k8s.deployment.name": "orders-db"}, "production/databases/orders-db"),
+            "daemonset": ({"k8s.daemonset.name": "orders-db"}, "production/databases/orders-db"),
             "bare pod": ({}, None),
         }
-        inputs = [{"case": name, "resource": base | owner} for name, (owner, _) in cases.items()]
-        operators = [{"type": "json_parser", "parse_to": "attributes"},
-                     {"type": "move", "from": "attributes.resource", "to": "resource"}]
-        resources = collect_logs(config, pipeline, inputs, operators, resources=True)
-        seen = {}
-        for resource in resources:
-            attrs = {a["key"]: a["value"].get("stringValue") for a in resource.get("attributes", [])}
-            owner = {k: v for k, v in attrs.items() if k.endswith(("set.name", "deployment.name"))}
-            name = next(n for n, (o, _) in cases.items() if o == owner)
-            seen[name] = (attrs.get("k8s.workload.name"), attrs.get("cx.db.instance.id"))
-        for name, (_, workload) in cases.items():
+        for name, (owner, expected) in cases.items():
             with self.subTest(case=name):
-                expected = (workload, f"production/databases/{workload}" if workload else None)
-                self.assertEqual(seen.get(name), expected)
+                resource = {"k8s.namespace.name": "databases"} | owner
+                operators = [{"type": "add", "field": f'resource["{key}"]', "value": value}
+                             for key, value in resource.items()]
+                pipeline = {"processors": ["transform/postgresql_stderr"]}
+                resources = collect_logs(copy.deepcopy(config), pipeline, [{"body": "test"}], operators, resources=True)
+                attrs = {a["key"]: a["value"].get("stringValue") for a in resources[0].get("attributes", [])}
+                self.assertEqual(attrs.get("cx.db.instance.id"), expected)
+                self.assertNotIn("k8s.workload.name", attrs)
 
     def test_requires_daemonset_and_kubernetes_attributes(self):
         self.log_values["presets"]["logsCollection"]["postgresql"] = {"enabled": True}

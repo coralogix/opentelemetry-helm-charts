@@ -320,18 +320,16 @@ resource/db_monitoring_activity:
 {{- end }}
 
 {{- /*
-Resolve a target's instanceId. A string is used as is. A structured instanceId enables exactly one of
-aws or kubernetes and derives cx.db.instance.id plus default resource attributes:
-- aws: the RDS instance identifier, from one of arn, endpoint (defaults to host) or attributes.
-- kubernetes: <cluster>/<namespace>/<workload>, the same form the postgresql stderr logs use. Unset
-  attributes fall back to the chart's cluster name and to the host's <service>.<namespace>[.svc...] name.
+Resolve a target's instanceId into its cx.db.instance.id (id), default resource attributes, and the
+AWS instance the catalog falls back to. A string is used as is; a structured instanceId enables
+exactly one of aws or kubernetes.
 */}}
 {{- define "opentelemetry-collector.dbMonitoringInstanceIdentity" -}}
-{{- $root := .root }}
 {{- $target := .target }}
-{{- $result := dict "id" "" "attributes" dict "aws" dict }}
 {{- if kindIs "string" $target.instanceId }}
-{{- $_ := set $result "id" $target.instanceId }}
+id: {{ $target.instanceId | quote }}
+attributes: {}
+aws: {}
 {{- else }}
 {{- $error := printf "[ERROR] presets.dbMonitoring.postgresql %q: instanceId" $target.name }}
 {{- $aws := $target.instanceId.aws | default dict }}
@@ -343,13 +341,7 @@ aws or kubernetes and derives cx.db.instance.id plus default resource attributes
 {{- fail (printf "%s must enable exactly one of aws or kubernetes" $error) }}
 {{- end }}
 {{- if $awsEnabled }}
-{{- $sources := list }}
-{{- range $source := list "arn" "endpoint" "attributes" }}
-{{- if hasKey $aws $source }}
-{{- $sources = append $sources $source }}
-{{- end }}
-{{- end }}
-{{- if ne (len $sources) 1 }}
+{{- if ne (len (pick $aws "arn" "endpoint" "attributes")) 1 }}
 {{- fail (printf "%s.aws must set exactly one of arn, endpoint or attributes" $error) }}
 {{- end }}
 {{- $region := "" }}
@@ -379,16 +371,23 @@ aws or kubernetes and derives cx.db.instance.id plus default resource attributes
 {{- $account = $aws.attributes.account }}
 {{- $instance = index $aws.attributes "resource.id" }}
 {{- end }}
-{{- $_ := set $result "id" $instance }}
-{{- $_ := set $result "aws" (dict "instance" $instance "region" $region) }}
-{{- $_ := set $result "attributes" (dict
-    "cloud.provider" "aws"
-    "cloud.platform" "aws_rds"
-    "cloud.region" $region
-    "cloud.account.id" $account
-    "aws.rds.db_instance_identifier" $instance) }}
+id: {{ $instance | quote }}
+attributes:
+  cloud.provider: aws
+  cloud.platform: aws_rds
+  cloud.region: {{ $region | quote }}
+  cloud.account.id: {{ $account | quote }}
+  aws.rds.db_instance_identifier: {{ $instance | quote }}
+aws:
+  instance: {{ $instance | quote }}
+  region: {{ $region | quote }}
 {{- else }}
+{{- $root := .root }}
 {{- $attributes := $kubernetes.attributes | default dict }}
+{{- $workloads := pick $attributes "k8s.statefulset.name" "k8s.deployment.name" "k8s.daemonset.name" }}
+{{- if gt (len $workloads) 1 }}
+{{- fail (printf "%s.kubernetes sets more than one of k8s.statefulset.name, k8s.deployment.name and k8s.daemonset.name" $error) }}
+{{- end }}
 {{- $host := trimSuffix "." (lower $target.host) }}
 {{- $service := "" }}
 {{- $namespace := "" }}
@@ -403,21 +402,27 @@ aws or kubernetes and derives cx.db.instance.id plus default resource attributes
 {{- end }}
 {{- $cluster := index $attributes "k8s.cluster.name" | default (tpl ($root.Values.presets.metadata.clusterName | default $root.Values.global.clusterName | default "") $root) }}
 {{- $namespace = index $attributes "k8s.namespace.name" | default $namespace }}
-{{- $workload := index $attributes "k8s.workload.name" | default $service }}
+{{- /* Without a workload attribute, the Service name is taken as the StatefulSet name. */}}
+{{- $workloadKey := "k8s.statefulset.name" }}
+{{- $workload := $service }}
+{{- range $key, $name := $workloads }}
+{{- $workloadKey = $key }}
+{{- $workload = $name }}
+{{- end }}
 {{- if not $cluster }}
 {{- fail (printf "%s.kubernetes needs k8s.cluster.name; set it in attributes or in presets.metadata.clusterName" $error) }}
 {{- end }}
 {{- if not (and $namespace $workload) }}
-{{- fail (printf "%s.kubernetes cannot derive the namespace and workload from host %q; set k8s.namespace.name and k8s.workload.name in attributes" $error $target.host) }}
+{{- fail (printf "%s.kubernetes cannot derive the namespace and workload from host %q; set k8s.namespace.name and one of k8s.statefulset.name, k8s.deployment.name or k8s.daemonset.name in attributes" $error $target.host) }}
 {{- end }}
-{{- $_ := set $result "id" (printf "%s/%s/%s" $cluster $namespace $workload) }}
-{{- $_ := set $result "attributes" (dict
-    "k8s.cluster.name" $cluster
-    "k8s.namespace.name" $namespace
-    "k8s.workload.name" $workload) }}
+id: {{ printf "%s/%s/%s" $cluster $namespace $workload | quote }}
+attributes:
+  k8s.cluster.name: {{ $cluster | quote }}
+  k8s.namespace.name: {{ $namespace | quote }}
+  {{ $workloadKey }}: {{ $workload | quote }}
+aws: {}
 {{- end }}
 {{- end }}
-{{- $result | toYaml }}
 {{- end }}
 
 {{- /* Parse an RDS endpoint of an IAM target: region, and the instance or cluster ID its first label names. */}}
