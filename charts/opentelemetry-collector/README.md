@@ -257,10 +257,14 @@ instanceId:
   the same source.
 - `endpoint` and `arn` must name a DB instance. Infrastructure Explorer shows one entity
   per instance, and finds the data by `cx.db.instance.id`.
-- **Aurora:** add one target per instance, with its instance endpoint (for example
-  `orders-1.abcdefghijkl.eu-west-1.rds.amazonaws.com`). Do not use a cluster writer or
-  reader endpoint: it moves to another instance on failover or load balancing, while the
-  identity stays fixed, so data would be reported under the wrong instance.
+- **RDS for PostgreSQL:** one target per DB instance, with its endpoint. A Multi-AZ
+  instance deployment fails over behind the same endpoint and instance identifier, so
+  the target stays correct.
+- **Aurora, and RDS Multi-AZ DB clusters:** add one target per instance, with its
+  instance endpoint (for example `orders-1.abcdefghijkl.eu-west-1.rds.amazonaws.com`).
+  Do not use a cluster writer or reader endpoint: it moves to another instance on
+  failover or load balancing, while the identity stays fixed, so data would be reported
+  under the wrong instance.
 - The catalog looks up the AWS instance ID and engine as it does for `auth.aws_iam`
   targets, and falls back to the configured instance. Password authentication works too.
 

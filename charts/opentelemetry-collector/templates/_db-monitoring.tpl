@@ -358,7 +358,7 @@ aws or kubernetes and derives cx.db.instance.id plus default resource attributes
 {{- if hasKey $aws "arn" }}
 {{- /* arn:<partition>:rds:<region>:<account>:db:<instance> */}}
 {{- if not (regexMatch `^arn:aws(-cn|-us-gov)?:rds:[a-z0-9-]+:[0-9]{12}:db:[a-z][a-z0-9-]*$` $aws.arn) }}
-{{- fail (printf "%s.aws.arn must be an RDS DB instance ARN (arn:aws:rds:<region>:<account>:db:<instance>), got %q; for Aurora, add one target per instance" $error $aws.arn) }}
+{{- fail (printf "%s.aws.arn must be an RDS DB instance ARN (arn:aws:rds:<region>:<account>:db:<instance>), got %q; for Aurora and Multi-AZ DB clusters, add one target per instance" $error $aws.arn) }}
 {{- end }}
 {{- $parts := splitList ":" $aws.arn }}
 {{- $region = index $parts 3 }}
@@ -368,7 +368,7 @@ aws or kubernetes and derives cx.db.instance.id plus default resource attributes
 {{- $value := trimSuffix "." (lower ($aws.endpoint.value | default $target.host)) }}
 {{- /* <instance>.<hash>.<region>.rds.amazonaws.com; cluster, proxy and custom endpoints do not name an instance. */}}
 {{- if not (regexMatch `^[a-z][a-z0-9-]*\.[a-z0-9]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` $value) }}
-{{- fail (printf "%s.aws.endpoint must be an RDS DB instance endpoint, got %q; for Aurora, add one target per instance endpoint, because a cluster endpoint moves between instances" $error $value) }}
+{{- fail (printf "%s.aws.endpoint must be an RDS DB instance endpoint, got %q; for Aurora and Multi-AZ DB clusters, add one target per instance endpoint, because a cluster endpoint moves between instances" $error $value) }}
 {{- end }}
 {{- $labels := splitList "." $value }}
 {{- $region = index $labels 2 }}
