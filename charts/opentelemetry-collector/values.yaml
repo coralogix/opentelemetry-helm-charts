@@ -168,7 +168,27 @@ presets:
     #     password: ${env:ORDERS_DB_PASSWORD}
     #     # aws_iam:
     #     #   region: us-east-1
-    #   instanceId: production/orders    # Stable database identity.
+    #   instanceId: production/orders    # Stable database identity (cx.db.instance.id), or derive it:
+    #   # instanceId:                    # Enable exactly one of aws or kubernetes.
+    #   #   aws:                         # cx.db.instance.id is the RDS instance identifier.
+    #   #     enabled: true
+    #   #     # Set exactly one of arn, endpoint or attributes.
+    #   #     arn: arn:aws:rds:eu-west-1:123456789012:db:orders
+    #   #     # endpoint:
+    #   #     #   value: orders.abcdefghijkl.eu-west-1.rds.amazonaws.com  # Default: host.
+    #   #     #   account: "123456789012"
+    #   #     # attributes:
+    #   #     #   region: eu-west-1
+    #   #     #   account: "123456789012"
+    #   #     #   resource.id: orders
+    #   #   kubernetes:                  # cx.db.instance.id is <cluster>/<namespace>/<workload>.
+    #   #     enabled: false
+    #   #     attributes:                # Each one is optional; set at most one workload.
+    #   #       k8s.cluster.name: production   # Default: presets.metadata.clusterName.
+    #   #       k8s.namespace.name: databases  # Default: from host <service>.<namespace>[.svc...].
+    #   #       k8s.statefulset.name: orders-db  # Default: the host's <service>, as a StatefulSet.
+    #   #       # k8s.deployment.name: orders-db
+    #   #       # k8s.daemonset.name: orders-db
     #   connectDatabase: postgres        # Default: postgres.
     #   databases: [orders, billing]     # Default: [connectDatabase].
     #   collectionInterval: 5m           # Optional override for metrics and native samples.

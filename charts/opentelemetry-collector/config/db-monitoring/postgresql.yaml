@@ -285,8 +285,8 @@ receivers:
                current_setting('server_version') AS db_version,
                CASE WHEN pg_is_in_recovery() THEN 'replica' ELSE 'primary' END AS db_role,
                {{- if .awsIAM }}
-               COALESCE(NULLIF(metadata->>'instance_id', ''), {{ .endpointInstance | squote }}) AS rds_instance_identifier,
-               COALESCE(NULLIF(metadata->>'region', ''), {{ .endpointRegion | squote }}) AS rds_region,
+               COALESCE(NULLIF(metadata->>'instance_id', ''), {{ .endpointInstance | replace "'" "''" | squote }}) AS rds_instance_identifier,
+               COALESCE(NULLIF(metadata->>'region', ''), {{ .endpointRegion | replace "'" "''" | squote }}) AS rds_region,
                COALESCE(engine, '') AS rds_engine,
                {{- else }}
                '' AS rds_instance_identifier,
@@ -359,7 +359,7 @@ receivers:
         )
         SELECT 'db.schema' AS state_kind, current_database() AS datname,
                {{- if .awsIAM }}
-               COALESCE(NULLIF(metadata->>'region', ''), {{ .endpointRegion | squote }}) AS rds_region,
+               COALESCE(NULLIF(metadata->>'region', ''), {{ .endpointRegion | replace "'" "''" | squote }}) AS rds_region,
                {{- else }}
                '' AS rds_region,
                {{- end }}

@@ -209,7 +209,9 @@ It disables the OTLP receiver, Service, and OTLP ports, and uses one replica wit
 - **`name`**: unique within `postgresql`. Use lowercase letters, digits, and hyphens.
   Names form the receiver and pipeline IDs. Reordering targets does not change those IDs.
 - **`instanceId`**: a stable database identity. It is the default value for
-  `cx.db.instance.id` and the fallback for catalog IDs.
+  `cx.db.instance.id` and the fallback for catalog IDs. Set a string, or let the
+  preset derive the identity and its resource attributes, as described in
+  [Instance identity](#instance-identity).
 - **`port`**: defaults to `5432`.
 - **`connectDatabase`**: defaults to `postgres`.
 - **`databases`**: the databases whose metrics, schemas, and plans you want to collect.
@@ -227,6 +229,122 @@ It disables the OTLP receiver, Service, and OTLP ports, and uses one replica wit
   Database pipelines do not use the collector's host enrichment processors. The preset
   sets `db.system.name`, `server.address`, `server.port`, and `cx.db.instance.id` from
   the connection and identity fields.
+
+##### Instance identity
+
+Instead of a string, `instanceId` can enable exactly one of `aws` or `kubernetes`. A
+block is enabled when it is present, unless it sets `enabled: false`. The preset derives
+`cx.db.instance.id` and resource attributes from it, so you do not need to repeat them
+in `resourceAttributes`. Values in `resourceAttributes` still take precedence.
+
+**AWS RDS.** Set exactly one of `arn`, `endpoint`, or `attributes`:
+
+```yaml
+instanceId:
+  aws:
+    arn: arn:aws:rds:eu-west-1:123456789012:db:orders
+    # endpoint:
+    #   value: orders.abcdefghijkl.eu-west-1.rds.amazonaws.com  # Default: the target's host.
+    #   account: "123456789012"
+    # attributes:
+    #   region: eu-west-1
+    #   account: "123456789012"
+    #   resource.id: orders
+```
+
+- `cx.db.instance.id` and `aws.rds.db_instance_identifier` are the RDS instance identifier.
+- `cloud.provider`, `cloud.platform`, `cloud.region`, and `cloud.account.id` are set from
+  the same source.
+- `endpoint` and `arn` must name a DB instance. Infrastructure Explorer shows one entity
+  per instance, and finds the data by `cx.db.instance.id`. `attributes.resource.id` must
+  be an instance identifier: lowercase letters, digits, and hyphens, starting with a letter.
+- `host` must reach that instance. The chart rejects an RDS cluster, proxy, or custom
+  endpoint, or another instance's endpoint, for every source. Your own DNS names, such
+  as a CNAME to the instance endpoint, are accepted.
+- **RDS for PostgreSQL:** one target per DB instance, with its endpoint. A Multi-AZ
+  instance deployment fails over behind the same endpoint and instance identifier, so
+  the target stays correct.
+- **Aurora, and RDS Multi-AZ DB clusters:** add one target per instance, with its
+  instance endpoint (for example `orders-1.abcdefghijkl.eu-west-1.rds.amazonaws.com`).
+  Do not use a cluster writer or reader endpoint: it moves to another instance on
+  failover or load balancing, while the identity stays fixed, so data would be reported
+  under the wrong instance.
+
+For example, an Aurora PostgreSQL cluster `orders` with a writer `orders-1` and a reader
+`orders-2`:
+
+```yaml
+presets:
+  dbMonitoring:
+    enabled: true
+    postgresql:
+      - name: orders-1
+        host: orders-1.abcdefghijkl.eu-west-1.rds.amazonaws.com  # Instance endpoint, not orders.cluster-...
+        username: otel
+        auth:
+          aws_iam:
+            region: eu-west-1
+        instanceId:
+          aws:
+            endpoint:
+              account: "123456789012"  # Region and instance ID come from host.
+        databases: [orders]
+        tls:
+          ca_file: /etc/rds-certs/global-bundle.pem
+      - name: orders-2
+        host: orders-2.abcdefghijkl.eu-west-1.rds.amazonaws.com
+        username: otel
+        auth:
+          aws_iam:
+            region: eu-west-1
+        instanceId:
+          aws:
+            endpoint:
+              account: "123456789012"
+        databases: [orders]
+        tls:
+          ca_file: /etc/rds-certs/global-bundle.pem
+```
+
+Each instance shows as its own database in Infrastructure Explorer, and its data stays
+with it after a failover. When you add or remove a reader, add or remove its target.
+- The catalog looks up the AWS instance ID and engine as it does for `auth.aws_iam`
+  targets. When the lookup finds no region or instance, it falls back to the target's
+  `cloud.region` and `aws.rds.db_instance_identifier`, including any `resourceAttributes`
+  override, while `cx.db.instance.id` stays the configured instance. Password
+  authentication works too.
+
+**Kubernetes.** The identity is `<cluster>/<namespace>/<workload>`, the same form that
+the [PostgreSQL stderr logs](#postgresql-server-logs) use, so logs and DB monitoring
+data link to one instance. The workload is a StatefulSet, Deployment, or DaemonSet, set
+with its standard attribute. Each attribute is optional, and at most one workload
+attribute can be set:
+
+```yaml
+host: orders-db.databases.svc.cluster.local
+instanceId:
+  kubernetes:
+    attributes:
+      k8s.cluster.name: production   # Default: presets.metadata.clusterName, then global.clusterName.
+      k8s.namespace.name: databases  # Default: from host.
+      k8s.statefulset.name: orders-db  # Default: the host's <service>, as a StatefulSet.
+      # k8s.deployment.name: orders-db
+      # k8s.daemonset.name: orders-db
+```
+
+- A host of the form `<service>.<namespace>`, `<service>.<namespace>.svc`, or
+  `<service>.<namespace>.svc.<domain>` gives the namespace, and the Service name is
+  taken as the StatefulSet name. A bare `<service>` host uses the collector's namespace
+  (`namespaceOverride`, or else the release namespace).
+- The ID links to the logs only when it names the pod's real workload. Set the
+  workload attribute when the Service is named differently from the workload, for
+  example a headless Service or an operator's `-primary` or `-rw` Service, or when the
+  workload is a Deployment or DaemonSet.
+- For other hosts, such as an IP address or a pod DNS name, set
+  `k8s.namespace.name` and a workload attribute.
+- The preset sets `k8s.cluster.name`, `k8s.namespace.name`, and the workload attribute.
+- For an `auth.aws_iam` target on an RDS instance endpoint, use `aws`. The chart rejects
+  `kubernetes` there, because the catalog would identify the target as the RDS instance.
 
 ##### Collection and schedules
 
@@ -591,11 +709,13 @@ presets:
 
 The receiver applies multiline rules before Kubernetes annotation enrichment.
 The processing pipeline preserves the recombined message body and parses
-severity, SQLSTATE and query ID when the prefix matches. For a StatefulSet, it
-adds `cx.db.instance.id` in the form
-`<cluster>/<namespace>/<statefulset>` when the cluster name is available.
-Use the same value as `instanceId` on the corresponding database monitoring
-target.
+severity, SQLSTATE and query ID when the prefix matches. It adds
+`cx.db.instance.id` in the form `<cluster>/<namespace>/<workload>` when the cluster
+name is available, where the workload is the pod's StatefulSet, Deployment, or
+DaemonSet. Use
+`instanceId.kubernetes` on the corresponding database monitoring target to get
+the same value. A pod without one of these owners, such as a pod an operator
+creates directly, gets no `cx.db.instance.id`.
 
 Use the existing **maxRecombineLogSize** and **maxBatchSize** values under
 **presets.logsCollection** to control how much data the Collector recombines in

@@ -28,12 +28,28 @@
 {{- if not (or $target.metrics.enabled $queryLogs $target.catalog.enabled) }}
 {{- continue }}
 {{- end }}
-{{- $resourceAttributes := $target.resourceAttributes | default dict }}
+{{- $instance := include "opentelemetry-collector.dbMonitoringInstanceIdentity" (dict "root" $root "target" $target) | fromYaml }}
+{{- /* Attributes derived from a structured instanceId are defaults; the target's resourceAttributes win. */}}
+{{- $resourceAttributes := mustMergeOverwrite (deepCopy $instance.attributes) ($target.resourceAttributes | default dict) }}
 {{- $endpoint := trimSuffix "." (lower $target.host) }}
 {{- $lookup := include "opentelemetry-collector.dbMonitoringAwsEndpoint" (dict "awsIAM" (hasKey $target.auth "aws_iam") "endpoint" $endpoint) | fromYaml }}
-{{- $rds := or (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
+{{- if and (eq $instance.kind "kubernetes") $lookup.endpointInstance }}
+{{- fail (printf "[ERROR] presets.dbMonitoring.postgresql %q: instanceId.kubernetes conflicts with auth.aws_iam on the RDS instance endpoint %q, because the catalog would identify it as RDS instance %q; use instanceId.aws for RDS targets" $target.name $target.host $lookup.endpointInstance) }}
+{{- end }}
+{{- $rds := or (not (empty $instance.aws)) (hasKey $target.auth "aws_iam") (eq (toString (get $resourceAttributes "cloud.platform")) "aws_rds") (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` $endpoint) }}
 {{- if $rds }}
 {{- $resourceAttributes = mustMergeOverwrite (include "opentelemetry-collector.dbMonitoringAwsResource" $lookup | fromYaml) $resourceAttributes }}
+{{- end }}
+{{- /* Legacy IAM targets on an instance endpoint report the catalog under that instance. */}}
+{{- $catalogInstanceId := $lookup.endpointInstance }}
+{{- if $instance.aws }}
+{{- /* A structured AWS identity names the instance: run the catalog's AWS lookup and fall back to the target's
+       final attributes, so the catalog agrees with the resource processor; cx.db.instance.id stays the instanceId. */}}
+{{- $_ := set $lookup "awsIAM" true }}
+{{- $_ := set $lookup "endpointInstance" (get $resourceAttributes "aws.rds.db_instance_identifier" | default "" | toString) }}
+{{- $_ := set $lookup "endpointCluster" "" }}
+{{- $_ := set $lookup "endpointRegion" (get $resourceAttributes "cloud.region" | default "" | toString) }}
+{{- $catalogInstanceId = $instance.id }}
 {{- end }}
 {{- $intervals := dict }}
 {{- $interval := $target.collectionInterval | default "60s" }}
@@ -83,7 +99,7 @@
 {{- end }}
 {{- $id := printf "db_monitoring_postgresql_%s" $target.name }}
 {{- $identity := printf "resource/%s" $id }}
-{{- $attributes := mustMergeOverwrite (deepCopy $resourceAttributes) (dict "db.system.name" "postgresql" "server.address" $target.host "server.port" $target.port "cx.db.instance.id" $target.instanceId) }}
+{{- $attributes := mustMergeOverwrite (deepCopy $resourceAttributes) (dict "db.system.name" "postgresql" "server.address" $target.host "server.port" $target.port "cx.db.instance.id" $instance.id) }}
 {{- $resource := list }}
 {{- range $key, $value := $attributes }}
 {{- $resource = append $resource (dict "key" $key "value" $value "action" "upsert") }}
@@ -268,7 +284,7 @@
 {{- $catalogInterval := printf "transform/%s_catalog_interval" $id }}
 {{- $_ := set $generated.processors $catalogInterval (dict "log_statements" (list (dict "context" "log" "statements" $intervalStatements))) }}
 {{- $catalogProcessors := list "memory_limiter" $identity }}
-{{- with $lookup.endpointInstance }}
+{{- with $catalogInstanceId }}
 {{- $catalogIdentity := printf "resource/%s_catalog_identity" $id }}
 {{- $_ := set $generated.processors $catalogIdentity (dict "attributes" (list (dict "key" "cx.db.instance.id" "value" . "action" "upsert"))) }}
 {{- $catalogProcessors = append $catalogProcessors $catalogIdentity }}
@@ -310,18 +326,167 @@ resource/db_monitoring_activity:
 {{- end }}
 {{- end }}
 
-{{- /* Parse an RDS endpoint of an IAM target: region, and the instance or cluster ID its first label names. */}}
+{{- /*
+Resolve a target's instanceId into its cx.db.instance.id (id), default resource attributes, and the
+AWS instance the catalog falls back to. A string is used as is; a structured instanceId enables
+exactly one of aws or kubernetes.
+*/}}
+{{- define "opentelemetry-collector.dbMonitoringInstanceIdentity" -}}
+{{- $target := .target }}
+{{- if kindIs "string" $target.instanceId }}
+kind: string
+id: {{ $target.instanceId | quote }}
+attributes: {}
+aws: {}
+{{- else }}
+{{- $error := printf "[ERROR] presets.dbMonitoring.postgresql %q: instanceId" $target.name }}
+{{- $aws := $target.instanceId.aws | default dict }}
+{{- $kubernetes := $target.instanceId.kubernetes | default dict }}
+{{- /* A block is enabled when present, unless it sets enabled: false. */}}
+{{- $awsEnabled := and (hasKey $target.instanceId "aws") (ne (toString (dig "enabled" true $aws)) "false") }}
+{{- $kubernetesEnabled := and (hasKey $target.instanceId "kubernetes") (ne (toString (dig "enabled" true $kubernetes)) "false") }}
+{{- if eq $awsEnabled $kubernetesEnabled }}
+{{- fail (printf "%s must enable exactly one of aws or kubernetes" $error) }}
+{{- end }}
+{{- if $awsEnabled }}
+{{- if ne (len (pick $aws "arn" "endpoint" "attributes")) 1 }}
+{{- fail (printf "%s.aws must set exactly one of arn, endpoint or attributes" $error) }}
+{{- end }}
+{{- /* RDS DB instance identifiers, the same form as in an instance ARN. They reach the catalog SQL. */}}
+{{- $identifier := `^[a-z][a-z0-9-]*$` }}
+{{- $region := "" }}
+{{- $account := "" }}
+{{- $instance := "" }}
+{{- if hasKey $aws "arn" }}
+{{- /* arn:<partition>:rds:<region>:<account>:db:<instance> */}}
+{{- if not (regexMatch `^arn:aws(-cn|-us-gov)?:rds:[a-z0-9-]+:[0-9]{12}:db:[a-z][a-z0-9-]*$` $aws.arn) }}
+{{- fail (printf "%s.aws.arn must be an RDS DB instance ARN (arn:aws:rds:<region>:<account>:db:<instance>), got %q; for Aurora and Multi-AZ DB clusters, add one target per instance" $error $aws.arn) }}
+{{- end }}
+{{- $parts := splitList ":" $aws.arn }}
+{{- $region = index $parts 3 }}
+{{- $account = index $parts 4 }}
+{{- $instance = index $parts 6 }}
+{{- else if hasKey $aws "endpoint" }}
+{{- $value := trimSuffix "." (lower ($aws.endpoint.value | default $target.host)) }}
+{{- /* Cluster, proxy and custom endpoints do not name an instance. */}}
+{{- $parsed := include "opentelemetry-collector.dbMonitoringRdsEndpoint" $value | fromYaml }}
+{{- if not (and (eq $parsed.kind "instance") (regexMatch $identifier $parsed.instance)) }}
+{{- fail (printf "%s.aws.endpoint must be an RDS DB instance endpoint, got %q; for Aurora and Multi-AZ DB clusters, add one target per instance endpoint, because a cluster endpoint moves between instances" $error $value) }}
+{{- end }}
+{{- $region = $parsed.region }}
+{{- $account = $aws.endpoint.account }}
+{{- $instance = $parsed.instance }}
+{{- else }}
+{{- $region = $aws.attributes.region }}
+{{- $account = $aws.attributes.account }}
+{{- $instance = index $aws.attributes "resource.id" }}
+{{- if not (regexMatch $identifier (toString $instance)) }}
+{{- fail (printf "%s.aws.attributes.resource.id must be an RDS DB instance identifier (lowercase letters, digits and hyphens, starting with a letter), got %q" $error (toString $instance)) }}
+{{- end }}
+{{- if not (regexMatch `^[a-z0-9-]+$` (toString $region)) }}
+{{- fail (printf "%s.aws.attributes.region must be an AWS region, got %q" $error (toString $region)) }}
+{{- end }}
+{{- end }}
+{{- /* The identity is fixed, so the connection must reach that instance: an RDS cluster, proxy or custom endpoint
+       moves between instances, and another instance's endpoint is another database. Custom DNS names still work. */}}
+{{- $host := include "opentelemetry-collector.dbMonitoringRdsEndpoint" (trimSuffix "." (lower $target.host)) | fromYaml }}
+{{- if and $host.rds (ne $host.kind "instance") }}
+{{- fail (printf "%s.aws names RDS instance %q, but host %q is not an RDS DB instance endpoint and can move between instances; connect to the instance endpoint, and for Aurora and Multi-AZ DB clusters add one target per instance" $error $instance $target.host) }}
+{{- end }}
+{{- if and $host.rds (ne $host.instance $instance) }}
+{{- fail (printf "%s.aws names RDS instance %q, but host %q is the endpoint of instance %q" $error $instance $target.host $host.instance) }}
+{{- end }}
+kind: aws
+id: {{ $instance | quote }}
+attributes:
+  cloud.provider: aws
+  cloud.platform: aws_rds
+  cloud.region: {{ $region | quote }}
+  cloud.account.id: {{ $account | quote }}
+  aws.rds.db_instance_identifier: {{ $instance | quote }}
+aws:
+  instance: {{ $instance | quote }}
+  region: {{ $region | quote }}
+{{- else }}
+{{- $root := .root }}
+{{- $attributes := $kubernetes.attributes | default dict }}
+{{- $workloads := pick $attributes "k8s.statefulset.name" "k8s.deployment.name" "k8s.daemonset.name" }}
+{{- if gt (len $workloads) 1 }}
+{{- fail (printf "%s.kubernetes sets more than one of k8s.statefulset.name, k8s.deployment.name and k8s.daemonset.name" $error) }}
+{{- end }}
+{{- $host := trimSuffix "." (lower $target.host) }}
+{{- $service := "" }}
+{{- $namespace := "" }}
+{{- if regexMatch `^[a-z]([a-z0-9-]*[a-z0-9])?$` $host }}
+{{- /* A bare service name resolves in the collector's namespace. */}}
+{{- $service = $host }}
+{{- $namespace = include "opentelemetry-collector.namespace" $root }}
+{{- else if regexMatch `^[a-z]([a-z0-9-]*[a-z0-9])?\.[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.svc(\.[a-z0-9-]+)*)?$` $host }}
+{{- $labels := splitList "." $host }}
+{{- $service = index $labels 0 }}
+{{- $namespace = index $labels 1 }}
+{{- end }}
+{{- $cluster := index $attributes "k8s.cluster.name" | default (tpl ($root.Values.presets.metadata.clusterName | default $root.Values.global.clusterName | default "") $root) }}
+{{- $namespace = index $attributes "k8s.namespace.name" | default $namespace }}
+{{- /* Without a workload attribute, the Service name is taken as the StatefulSet name. */}}
+{{- $workloadKey := "k8s.statefulset.name" }}
+{{- $workload := $service }}
+{{- range $key, $name := $workloads }}
+{{- $workloadKey = $key }}
+{{- $workload = $name }}
+{{- end }}
+{{- if not $cluster }}
+{{- fail (printf "%s.kubernetes needs k8s.cluster.name; set it in attributes or in presets.metadata.clusterName" $error) }}
+{{- end }}
+{{- if not (and $namespace $workload) }}
+{{- fail (printf "%s.kubernetes cannot derive the namespace and workload from host %q; set k8s.namespace.name and one of k8s.statefulset.name, k8s.deployment.name or k8s.daemonset.name in attributes" $error $target.host) }}
+{{- end }}
+kind: kubernetes
+id: {{ printf "%s/%s/%s" $cluster $namespace $workload | quote }}
+attributes:
+  k8s.cluster.name: {{ $cluster | quote }}
+  k8s.namespace.name: {{ $namespace | quote }}
+  {{ $workloadKey }}: {{ $workload | quote }}
+aws: {}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- /*
+Parse a lowercase hostname as an RDS endpoint, <name>.<type><hash>.<region>.rds.amazonaws.com[.cn]:
+rds is whether it is under rds.amazonaws.com; kind is instance, cluster (writer or reader), custom or proxy,
+or empty when the form is not recognized; instance or cluster is the ID that the first label names.
+*/}}
+{{- define "opentelemetry-collector.dbMonitoringRdsEndpoint" -}}
+{{- $parsed := dict "rds" (regexMatch `\.rds\.amazonaws\.com(\.cn)?$` .) "kind" "" "instance" "" "cluster" "" "region" "" }}
+{{- if regexMatch `^[a-z0-9-]+\.[a-z0-9-]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` . }}
+{{- $labels := splitList "." . }}
+{{- $_ := set $parsed "region" (index $labels 2) }}
+{{- /* Cluster, custom and proxy endpoints have a type prefix in the second label. */}}
+{{- $type := index $labels 1 }}
+{{- if regexMatch `^[a-z0-9]+$` $type }}
+{{- $_ := set $parsed "kind" "instance" }}
+{{- $_ := set $parsed "instance" (index $labels 0) }}
+{{- else if regexMatch `^cluster-(ro-)?[a-z0-9]+$` $type }}
+{{- $_ := set $parsed "kind" "cluster" }}
+{{- $_ := set $parsed "cluster" (index $labels 0) }}
+{{- else if hasPrefix "cluster-custom-" $type }}
+{{- $_ := set $parsed "kind" "custom" }}
+{{- else if hasPrefix "proxy-" $type }}
+{{- $_ := set $parsed "kind" "proxy" }}
+{{- end }}
+{{- end }}
+{{- $parsed | toYaml }}
+{{- end }}
+
+{{- /* The RDS endpoint of an IAM target: region, and the instance or cluster ID its first label names. */}}
 {{- define "opentelemetry-collector.dbMonitoringAwsEndpoint" -}}
 {{- $lookup := dict "awsIAM" .awsIAM "endpointInstance" "" "endpointCluster" "" "endpointRegion" "" }}
-{{- if and .awsIAM (regexMatch `^[a-z0-9-]+\.[a-z0-9-]+\.[a-z]+(-[a-z0-9]+)+-[0-9]+\.rds\.amazonaws\.com(\.cn)?$` .endpoint) }}
-{{- $labels := splitList "." .endpoint }}
-{{- $_ := set $lookup "endpointRegion" (index $labels 2) }}
-{{- /* Cluster and proxy endpoints have a type prefix in the second label. */}}
-{{- if regexMatch `^[a-z0-9]+$` (index $labels 1) }}
-{{- $_ := set $lookup "endpointInstance" (index $labels 0) }}
-{{- else if regexMatch `^cluster-(ro-)?[a-z0-9]+$` (index $labels 1) }}
-{{- $_ := set $lookup "endpointCluster" (index $labels 0) }}
-{{- end }}
+{{- if .awsIAM }}
+{{- $parsed := include "opentelemetry-collector.dbMonitoringRdsEndpoint" .endpoint | fromYaml }}
+{{- $_ := set $lookup "endpointRegion" $parsed.region }}
+{{- $_ := set $lookup "endpointInstance" $parsed.instance }}
+{{- $_ := set $lookup "endpointCluster" $parsed.cluster }}
 {{- end }}
 {{- $lookup | toYaml }}
 {{- end }}

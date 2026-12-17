@@ -8,3 +8,4 @@
 /tmp
 charts/opentelemetry-collector/otelcol-contrib
 charts/opentelemetry-collector/otelcol-ebpf-profiler
+__pycache__/
