@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.5 / 2026-12-17
+
+- [Fix] `presets.spanMetrics`: copy `db.system.name` into `db.system` before the `spanmetrics` connector, so spans that follow the current database semantic conventions get `db_system` on `calls_total` and `duration_ms_*`, as they already do on the `db_*` span metrics.
+
 ### v0.145.4 / 2026-12-17
 
 - [Docs] Include the client host in the recommended PostgreSQL log prefix and document how to enable successful login logs.
