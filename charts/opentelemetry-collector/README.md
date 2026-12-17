@@ -675,9 +675,14 @@ currently collects its logs in files, changing `logging_collector` requires a da
 ```ini
 logging_collector = off
 log_destination = 'stderr'
-log_line_prefix = '%m [%p] %e %q%u@%d %Q '
+log_line_prefix = '%m [%p] %e %q%u@%d %h %Q '
 compute_query_id = on
 ```
+
+`%h` adds the client host or IP address to the prefix. Set
+`log_connections = on` to log successful connections. On PostgreSQL 18 and later,
+use `log_connections = 'authorization'` to log only successful authorizations
+among connection events.
 
 Add the annotation to the PostgreSQL workload's pod template.
 

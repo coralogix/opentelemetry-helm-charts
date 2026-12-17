@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.4 / 2026-12-17
+
+- [Docs] Include the client host in the recommended PostgreSQL log prefix and document how to enable successful login logs.
+
 ### v0.145.3 / 2026-12-16
 
 - [Feat] `presets.dbMonitoring.postgresql[].instanceId` also accepts a structured identity that enables exactly one of `aws` (from `arn`, `endpoint`, or `attributes`) or `kubernetes` (cluster, namespace, and a StatefulSet, Deployment, or DaemonSet name, with fallbacks to the chart's cluster name and the host's service DNS name). The preset derives `cx.db.instance.id` and the matching resource attributes, so targets no longer need to repeat them in `resourceAttributes`. String values keep working unchanged.
