@@ -135,6 +135,16 @@ rules:
     - rolebindings
     - roles
     verbs: ["get", "list", "watch"]
+  {{- if .Values.presets.kubernetesResources.karpenter.enabled }}
+  - apiGroups: ["karpenter.sh"]
+    resources:
+    - nodepools
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["karpenter.k8s.aws"]
+    resources:
+    - ec2nodeclasses
+    verbs: ["get", "list", "watch"]
+  {{- end }}
   {{- end }}
   {{- if .Values.presets.loadBalancing.k8s.enabled }}
   - apiGroups: [""]

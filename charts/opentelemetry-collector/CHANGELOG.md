@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.9 / 2026-12-22
+
+- [Feat] `presets.kubernetesResources`: collect Karpenter NodePools (`nodepools`, group `karpenter.sh`) and EC2NodeClasses (`ec2nodeclasses`, group `karpenter.k8s.aws`) by default, and add the matching ClusterRole rules. Set `presets.kubernetesResources.karpenter.enabled` to `false` to opt out. `spec.userData` and all annotations are removed from EC2NodeClasses, since user data can hold secrets and tools such as `kubectl apply` copy it into annotations. Clusters without Karpenter skip both kinds. Restart the collector if Karpenter is installed later.
+
 ### v0.145.8 / 2026-12-21
 
 - [Fix] Preserve custom health check endpoint ports when selecting the distribution-specific listen address. Configure probe ports to match custom health check ports.
