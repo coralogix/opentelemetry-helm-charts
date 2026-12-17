@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.145.4
+    helm.sh/chart: opentelemetry-collector-0.145.5
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.167.0"
@@ -169,6 +169,20 @@ data:
           - delete_key(datapoint.attributes, "otel_scope_name") where datapoint.attributes["service.name"]
             == "opentelemetry-collector"
     receivers:
+      k8sobjects/karpenter:
+        error_mode: ignore
+        objects:
+        - field_selector: metadata.name=does-not-exist
+          group: ""
+          interval: 24h
+          mode: pull
+          name: namespaces
+        - exclude_watch_type:
+          - BOOKMARK
+          - ERROR
+          group: karpenter.sh
+          mode: watch
+          name: nodepools
       k8sobjects/resource_catalog:
         objects:
         - exclude_watch_type:
@@ -324,6 +338,7 @@ data:
           - resource/metadata
           receivers:
           - k8sobjects/resource_catalog
+          - k8sobjects/karpenter
         metrics:
           exporters:
           - debug

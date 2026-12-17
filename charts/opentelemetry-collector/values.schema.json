@@ -2479,6 +2479,17 @@
                   "type": "boolean"
                 }
               }
+            },
+            "ec2NodeClasses": {
+              "description": "Specifies whether Karpenter EC2NodeClasses should be collected, without spec.userData and annotations.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Specifies whether Karpenter EC2NodeClasses should be collected, without spec.userData and annotations.",
+                  "type": "boolean"
+                }
+              }
             }
           }
         },

@@ -2,6 +2,11 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.5 / 2026-12-17
+
+- [Feat] `presets.kubernetesResources`: collect Karpenter NodePools (`nodepools`, group `karpenter.sh`), and add the matching ClusterRole rule. Clusters without Karpenter skip them. Restart the collector if Karpenter is installed later.
+- [Feat] Add opt-in `presets.kubernetesResources.ec2NodeClasses.enabled` to collect Karpenter EC2NodeClasses (`ec2nodeclasses`, group `karpenter.k8s.aws`). `spec.userData` and all annotations are removed from them, since user data can hold secrets and tools such as `kubectl apply` copy it into annotations.
+
 ### v0.145.4 / 2026-12-17
 
 - [Docs] Include the client host in the recommended PostgreSQL log prefix and document how to enable successful login logs.

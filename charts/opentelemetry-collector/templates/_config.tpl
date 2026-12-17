@@ -3180,6 +3180,25 @@ processors:
           - delete_key(log.body["object"]["metadata"], "managedFields")
           - delete_key(log.body["metadata"], "managedFields")
   {{- end }}
+  {{- if .Values.presets.kubernetesResources.ec2NodeClasses.enabled }}
+  # EC2NodeClass userData can hold secrets. kubectl apply and similar tools copy it into annotations.
+  # propagate: drop the data rather than export it if a statement fails.
+  transform/remove_ec2nodeclass_user_data:
+    error_mode: propagate
+    log_statements:
+      - context: log
+        conditions:
+          - log.body["object"]["kind"] == "EC2NodeClass"
+        statements:
+          - delete_key(log.body["object"]["spec"], "userData") where IsMap(log.body["object"]["spec"])
+          - delete_key(log.body["object"]["metadata"], "annotations") where IsMap(log.body["object"]["metadata"])
+      - context: log
+        conditions:
+          - log.body["kind"] == "EC2NodeClass"
+        statements:
+          - delete_key(log.body["spec"], "userData") where IsMap(log.body["spec"])
+          - delete_key(log.body["metadata"], "annotations") where IsMap(log.body["metadata"])
+  {{- end }}
   {{- if .Values.presets.kubernetesResources.transformStatements }}
   transform/kubernetes_transform:
     error_mode: silent
@@ -3435,6 +3454,38 @@ receivers:
         mode: "watch"
         group: "rbac.authorization.k8s.io"
         exclude_watch_type: ["BOOKMARK", "ERROR"]
+  # Separate from resource_catalog, so that only Karpenter resources are skipped when missing.
+  k8sobjects/karpenter:
+    error_mode: ignore
+    objects:
+      # Matches nothing. The receiver fails to start if the cluster has none of its resources.
+      - name: namespaces
+        mode: "pull"
+        group: ""
+        field_selector: "metadata.name=does-not-exist"
+        interval: "24h"
+      {{- if .Values.presets.kubernetesResources.periodicCollection.enabled }}
+      - name: nodepools
+        mode: "pull"
+        group: "karpenter.sh"
+        initial_delay: "95s"
+      {{- if .Values.presets.kubernetesResources.ec2NodeClasses.enabled }}
+      - name: ec2nodeclasses
+        mode: "pull"
+        group: "karpenter.k8s.aws"
+        initial_delay: "100s"
+      {{- end }}
+      {{- end }}
+      - name: nodepools
+        mode: "watch"
+        group: "karpenter.sh"
+        exclude_watch_type: ["BOOKMARK", "ERROR"]
+      {{- if .Values.presets.kubernetesResources.ec2NodeClasses.enabled }}
+      - name: ec2nodeclasses
+        mode: "watch"
+        group: "karpenter.k8s.aws"
+        exclude_watch_type: ["BOOKMARK", "ERROR"]
+      {{- end }}
 service:
   pipelines:
     logs/resource_catalog:
@@ -3457,6 +3508,9 @@ service:
         {{- if .Values.presets.kubernetesResources.dropManagedFields.enabled }}
         - transform/remove_managed_fields
         {{- end }}
+        {{- if .Values.presets.kubernetesResources.ec2NodeClasses.enabled }}
+        - transform/remove_ec2nodeclass_user_data
+        {{- end }}
         {{- if .Values.presets.kubernetesResources.filterWorkflows.enabled }}
         - filter/workflow
         {{- end }}
@@ -3469,6 +3523,7 @@ service:
         {{- end }}
       receivers:
         - k8sobjects/resource_catalog
+        - k8sobjects/karpenter
 {{- end }}
 
 {{- define "opentelemetry-collector.applyHostEntityEventsConfig" -}}

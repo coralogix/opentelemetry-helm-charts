@@ -1121,6 +1121,11 @@ presets:
       enabled: false
     periodicCollection:
       enabled: true
+    # Collects Karpenter EC2NodeClasses. NodePools are always collected; both are skipped when
+    # the cluster doesn't have them. spec.userData and all annotations are removed, since they
+    # can hold secrets.
+    ec2NodeClasses:
+      enabled: false
   # Configures Host Metrics receiver to collect Entity Events.
   hostEntityEvents:
     enabled: false

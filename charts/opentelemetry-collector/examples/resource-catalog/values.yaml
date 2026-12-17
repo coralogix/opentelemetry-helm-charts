@@ -6,6 +6,8 @@ presets:
     enabled: true
     dropManagedFields:
       enabled: true
+    ec2NodeClasses:
+      enabled: true
     filterStatements:
       - body["kind"] == "Service"
     transformStatements:
