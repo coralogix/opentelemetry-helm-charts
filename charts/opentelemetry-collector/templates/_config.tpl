@@ -51,14 +51,11 @@ receivers:
 exporters:
   nop:
 extensions:
-  opamp:
-    reports_raw_config: true
   health_check:
     endpoint: {{ include "opentelemetry-collector.envEndpoint" (dict "env" "MY_POD_IP" "port" "13133" "context" .) | quote }}
 service:
   extensions:
     - health_check
-    - opamp
   telemetry:
     logs:
       encoding: json
