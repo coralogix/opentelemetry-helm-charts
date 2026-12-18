@@ -180,6 +180,14 @@ service:
     nodePort: null
 
 resources: {}
+
+# -- Sets the `GOMEMLIMIT` environment variable of the OBI container to 80% of
+# `resources.limits.memory`. Without it, Go's garbage collector lets the heap grow to twice its
+# live size before collecting, so a burst can reach the container limit and get OBI OOM-killed.
+# GOMEMLIMIT bounds the Go heap only: eBPF maps and other kernel memory charged to the container
+# are outside it, which is why it is set below the limit. It has no effect without a memory limit,
+# and a `GOMEMLIMIT` set through `env` or `envValueFrom` takes precedence.
+useGOMEMLIMIT: true
   # We usually recommend not to specify default resources and to leave this as a conscious
   # choice for the user. This also increases chances charts run on environments with little
   # resources, such as Minikube. If you do want to specify resources, uncomment the following
