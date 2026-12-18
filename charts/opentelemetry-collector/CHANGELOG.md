@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.5 / 2026-12-17
+
+- [Fix] Enable raw configuration reporting through the OpAMP Supervisor in both minimal and full Collector configurations.
+
 ### v0.145.4 / 2026-12-17
 
 - [Docs] Include the client host in the recommended PostgreSQL log prefix and document how to enable successful login logs.
