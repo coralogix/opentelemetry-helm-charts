@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.6 / 2026-12-20
+
+- [Fix] `config/db-monitoring/postgresql-explain.sql`: the plan functions read `pg_stat_statements` from the schema its extension is installed in, so they work when `schemas` leaves out that schema or the extension has its own schema. Before, they failed on every call with `relation "pg_stat_statements" does not exist`. The script grants `owner` `USAGE` on that schema when `owner` lacks it. If the extension is missing, the script stops with an error before it creates anything. Run the script again to update installed functions.
+
 ### v0.145.5 / 2026-12-17
 
 - [Fix] Enable raw configuration reporting through the OpAMP Supervisor in both minimal and full Collector configurations.
