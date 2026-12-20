@@ -51,14 +51,11 @@ receivers:
 exporters:
   nop:
 extensions:
-  opamp:
-    reports_raw_config: true
   health_check:
     endpoint: {{ include "opentelemetry-collector.envEndpoint" (dict "env" "MY_POD_IP" "port" "13133" "context" .) | quote }}
 service:
   extensions:
     - health_check
-    - opamp
   telemetry:
     logs:
       encoding: json
@@ -3089,13 +3086,13 @@ processors:
       - context: resource
         statements:
         {{- include "opentelemetry-collector.spanMetrics.resourceStatements" . | nindent 8 }}
-    {{- if and .Values.presets.spanMetricsMulti.transformStatements (gt (len .Values.presets.spanMetricsMulti.transformStatements) 0) }}
       - context: span
         statements:
+        # Current DB semantic conventions set only db.system.name; the spanmetrics dimension is db.system, as in transform/db.
+        - set(span.attributes["db.system"], span.attributes["db.system.name"]) where span.attributes["db.system.name"] != nil and span.attributes["db.system"] == nil
         {{- range $index, $pattern := .Values.presets.spanMetricsMulti.transformStatements }}
         - {{ $pattern }}
         {{- end }}
-    {{- end }}
 {{- include "opentelemetry-collector.spanMetricsMultiExtras.processors" (dict "preset" $sm) }}
 {{- include "opentelemetry-collector.spanMetricsMultiExtras.service" (dict "preset" $sm "transformProcessor" "transform/spanmetricsmulti") }}
 {{- end }}

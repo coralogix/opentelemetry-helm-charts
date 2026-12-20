@@ -2,9 +2,13 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.6 / 2026-12-20
+
+- [Fix] `presets.spanMetrics` and `presets.spanMetricsMulti`: copy `db.system.name` into `db.system` before the span metrics connectors, so spans that follow the current database semantic conventions get `db_system` on `calls_total` and `duration_ms_*`, as they already do on the `db_*` span metrics.
+
 ### v0.145.5 / 2026-12-17
 
-- [Fix] `presets.spanMetrics`: copy `db.system.name` into `db.system` before the `spanmetrics` connector, so spans that follow the current database semantic conventions get `db_system` on `calls_total` and `duration_ms_*`, as they already do on the `db_*` span metrics.
+- [Fix] Enable raw configuration reporting through the OpAMP Supervisor in both minimal and full Collector configurations.
 
 ### v0.145.4 / 2026-12-17
 

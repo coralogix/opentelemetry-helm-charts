@@ -12,7 +12,7 @@ presets:
     agentType: "agent"
     supervisor:
       enabled: true
-      imageVersion: 0.5.0
+      imageVersion: 0.22.0
   coralogixExporter:
     enabled: true
     privateKey: ${env:CORALOGIX_PRIVATE_KEY}
