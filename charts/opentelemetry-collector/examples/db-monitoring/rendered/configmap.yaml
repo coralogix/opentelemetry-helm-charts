@@ -393,7 +393,10 @@ data:
             attributes["postgresql.database.name"] != nil
           - set(attributes["db.collection.name"], attributes["postgresql.table.name"])
             where attributes["postgresql.table.name"] != nil
-          - delete_matching_keys(attributes, "^postgresql\\.(database|table)\\.name$")
+          - set(attributes["db.collection.name"], Concat([attributes["postgresql.schema.name"],
+            attributes["postgresql.table.name"]], ".")) where attributes["postgresql.schema.name"]
+            != nil and attributes["postgresql.table.name"] != nil
+          - delete_matching_keys(attributes, "^postgresql\\.(database|schema|table)\\.name$")
         - context: datapoint
           statements:
           - set(attributes["db.namespace"], attributes["datname"]) where attributes["datname"]

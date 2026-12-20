@@ -452,7 +452,9 @@ processors:
       statements:
       - set(attributes["db.namespace"], attributes["postgresql.database.name"]) where attributes["postgresql.database.name"] != nil
       - set(attributes["db.collection.name"], attributes["postgresql.table.name"]) where attributes["postgresql.table.name"] != nil
-      - delete_matching_keys(attributes, "^postgresql\\.(database|table)\\.name$")
+      # The receiver's separateSchemaAttr gate names the schema on index series too; qualify every table with it, as tables were before.
+      - set(attributes["db.collection.name"], Concat([attributes["postgresql.schema.name"], attributes["postgresql.table.name"]], ".")) where attributes["postgresql.schema.name"] != nil and attributes["postgresql.table.name"] != nil
+      - delete_matching_keys(attributes, "^postgresql\\.(database|schema|table)\\.name$")
     - context: datapoint
       statements:
       - set(attributes["db.namespace"], attributes["datname"]) where attributes["datname"] != nil

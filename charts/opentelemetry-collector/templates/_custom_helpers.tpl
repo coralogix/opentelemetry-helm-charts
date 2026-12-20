@@ -121,6 +121,25 @@ Determine the container image to use based on presets and user overrides.
 {{- end }}
 
 {{/*
+Feature gate the dbMonitoring preset needs: the PostgreSQL receiver names the schema of index
+series only with receiver.postgresql.separateSchemaAttr. Empty when no PostgreSQL target is set
+or when extraArgs already choose a receiver.postgresql gate (useOTelSemconv excludes this one).
+*/}}
+{{- define "opentelemetry-collector.dbMonitoringFeatureGate" -}}
+{{- if and .Values.presets.dbMonitoring.enabled .Values.presets.dbMonitoring.postgresql -}}
+{{- $alreadySet := false -}}
+{{- range .Values.command.extraArgs -}}
+  {{- if or (contains "receiver.postgresql.separateSchemaAttr" .) (contains "receiver.postgresql.useOTelSemconv" .) -}}
+    {{- $alreadySet = true -}}
+  {{- end -}}
+{{- end -}}
+{{- if not $alreadySet -}}
+--feature-gates=+receiver.postgresql.separateSchemaAttr
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Determine the command to use based on platform and configuration.
 */}}
 {{- define "opentelemetry-collector.command" -}}
@@ -166,6 +185,9 @@ Determine the command to use based on platform and configuration.
 - --feature-gates=+service.profilesSupport
 {{- end }}
 {{- if not .Values.presets.fleetManagement.supervisor.enabled }}
+{{- with include "opentelemetry-collector.dbMonitoringFeatureGate" . }}
+- {{ . }}
+{{- end }}
 {{- range .Values.command.extraArgs }}
 - {{ . }}
 {{- end }}

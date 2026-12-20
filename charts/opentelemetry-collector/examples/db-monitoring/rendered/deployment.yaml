@@ -24,7 +24,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 1a708bbb23d9cad06db2de25f7e226c9f689613f24b58c602e72903fc100b435
+        checksum/config: bd721c4ea95b6a0766d00bad9b5bb7d9b32da804ff11a7ca64ddd89acfd0a30b
         
       labels:
         app.kubernetes.io/name: opentelemetry-collector
@@ -41,6 +41,7 @@ spec:
           command:
             - /otelcol-contrib
             - --config=/conf/relay.yaml
+            - --feature-gates=+receiver.postgresql.separateSchemaAttr
           securityContext:
             {}
           image: "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.167.0"

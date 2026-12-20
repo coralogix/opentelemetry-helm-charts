@@ -65,6 +65,65 @@ def target(name="orders", *, username="monitor", auth=None, **options):
                 instanceId=f"production/{name}", **options)
 
 
+def render_documents(values):
+    result = subprocess.run(
+        ["helm", "template", "test", str(CHART), "-f", "-"],
+        input=yaml.safe_dump(values), text=True, capture_output=True,
+    )
+    if result.returncode:
+        raise ValueError(result.stderr)
+    return result.stdout
+
+
+def collector_args(values):
+    for document in yaml.safe_load_all(render_documents(values)):
+        if document and document["kind"] in ("Deployment", "StatefulSet", "DaemonSet"):
+            for container in document["spec"]["template"]["spec"]["containers"]:
+                if container["name"] == "opentelemetry-collector":
+                    return container.get("command", []) + container.get("args", [])
+    raise AssertionError("No collector container found")
+
+
+def collect_metric_resources(config, pipeline, resources):
+    """The resource attributes of each one-gauge resource after the pipeline's processors, in order."""
+    with tempfile.TemporaryDirectory() as directory:
+        directory = Path(directory)
+        source = directory / "input.json"
+        output = directory / "output.json"
+        source.write_text(json.dumps({"resourceMetrics": [{
+            "resource": {"attributes": [{"key": key, "value": {"stringValue": value}} for key, value in attributes.items()]},
+            "scopeMetrics": [{"metrics": [{"name": "postgresql.index.size", "unit": "By", "gauge": {
+                "dataPoints": [{"asInt": str(position), "timeUnixNano": "1700000000000000000"}]}}]}],
+        } for position, attributes in enumerate(resources)]}) + "\n")
+        config["receivers"] = {"otlpjsonfile": {"include": [str(source)], "start_at": "beginning"}}
+        config["exporters"] = {"file": {"path": str(output)}}
+        pipeline.update(receivers=["otlpjsonfile"], exporters=["file"])
+        config["service"] = {"pipelines": {"metrics/test": pipeline}, "telemetry": {"metrics": {"level": "none"}}}
+        path = directory / "config.yaml"
+        path.write_text(yaml.safe_dump(config))
+        with (directory / "collector.log").open("w+") as log:
+            env = dict(os.environ, MY_POD_IP="127.0.0.1", ORDERS_PASSWORD="test", CORALOGIX_PRIVATE_KEY="test")
+            process = subprocess.Popen([os.environ["OTELCOL_BINARY"], "--config", str(path)],
+                                       env=env, stdout=log, stderr=log)
+            try:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and process.poll() is None:
+                    if output.exists() and output.stat().st_size:
+                        break
+                    time.sleep(0.1)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                process.wait(timeout=5)
+            log.seek(0)
+            if not output.exists() or not output.stat().st_size:
+                raise AssertionError(log.read())
+        found = [resource for line in output.read_text().splitlines()
+                 for resource in json.loads(line).get("resourceMetrics", [])]
+        found.sort(key=lambda resource: int(resource["scopeMetrics"][0]["metrics"][0]["gauge"]["dataPoints"][0]["asInt"]))
+        return [{a["key"]: a["value"]["stringValue"] for a in resource["resource"].get("attributes", [])} for resource in found]
+
+
 def collect_logs(config, pipeline, inputs, operators, *, receiver_options=None, resources=False):
     with tempfile.TemporaryDirectory() as directory:
         directory = Path(directory)
@@ -1150,6 +1209,42 @@ WITH pg_stat_activity(backend_type, datname, usename, state) AS (VALUES
             "2": "SELECT ?",
             "3": "SELECT order2 FROM orders",
         })
+
+    def test_postgresql_targets_enable_the_separate_schema_gate(self):
+        gate = "--feature-gates=+receiver.postgresql.separateSchemaAttr"
+        self.assertIn(gate, collector_args(values(target())))
+        self.assertNotIn(gate, collector_args({"mode": "deployment"}))
+        self.assertNotIn(gate, collector_args({"mode": "deployment", "presets": {"dbMonitoring": {"enabled": True}}}))
+        for chosen in ["--feature-gates=-receiver.postgresql.separateSchemaAttr",
+                       "--feature-gates=+receiver.postgresql.useOTelSemconv"]:
+            with self.subTest(chosen=chosen):
+                args = collector_args({**values(target()), "command": {"extraArgs": [chosen]}})
+                self.assertNotIn(gate, args)
+                self.assertIn(chosen, args)
+
+    def test_supervised_collector_gets_the_separate_schema_gate(self):
+        configured = values(target())
+        configured["presets"]["fleetManagement"] = {"enabled": True, "supervisor": {"enabled": True}}
+        self.assertIn('"--feature-gates=+receiver.postgresql.separateSchemaAttr",', render_documents(configured))
+
+    @unittest.skipUnless(os.environ.get("OTELCOL_BINARY"), "Set OTELCOL_BINARY to the collector version in Chart.yaml")
+    def test_collector_qualifies_table_and_index_series_with_their_schema(self):
+        config = render(values(target()))
+        resources = collect_metric_resources(config, flow(config, "metrics/db_monitoring_postgresql"), [
+            # With separateSchemaAttr: a table, an index on it, and a function (schema without table).
+            {"postgresql.database.name": "shop", "postgresql.schema.name": "app", "postgresql.table.name": "orders"},
+            {"postgresql.database.name": "shop", "postgresql.schema.name": "app", "postgresql.table.name": "orders",
+             "postgresql.index.name": "orders_pkey"},
+            {"postgresql.database.name": "shop", "postgresql.schema.name": "app"},
+            # Without it, the receiver already qualifies tables and leaves indexes bare.
+            {"postgresql.database.name": "shop", "postgresql.table.name": "audit.orders"},
+        ])
+        self.assertEqual(resources, [
+            {"db.namespace": "shop", "db.collection.name": "app.orders"},
+            {"db.namespace": "shop", "db.collection.name": "app.orders", "postgresql.index.name": "orders_pkey"},
+            {"db.namespace": "shop"},
+            {"db.namespace": "shop", "db.collection.name": "audit.orders"},
+        ])
 
 
 
