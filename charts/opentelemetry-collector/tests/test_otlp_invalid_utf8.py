@@ -20,11 +20,20 @@ def render(*settings):
 
 class OTLPInvalidUTF8Tests(unittest.TestCase):
     def test_operator_feature_gate_matches_policy(self):
-        for policy, gate in ((None, None), ("none", None), ("sanitize", SANITIZE_GATE), ("reject", REJECT_GATE)):
-            with self.subTest(policy=policy):
+        for policy, profiles_enabled, gates in (
+            (None, False, None),
+            ("none", False, None),
+            ("sanitize", False, SANITIZE_GATE),
+            ("reject", False, REJECT_GATE),
+            ("sanitize", True, SANITIZE_GATE + ",+service.profilesSupport"),
+            ("reject", True, REJECT_GATE + ",+service.profilesSupport"),
+        ):
+            with self.subTest(policy=policy, profiles_enabled=profiles_enabled):
                 args = ["--set", "collectorCRD.generate=true"]
                 if policy:
                     args += ["--set", f"{POLICY}={policy}"]
+                if profiles_enabled:
+                    args += ["--set", "presets.profilesCollection.enabled=true"]
                 result = render(*args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 spec = next(
@@ -32,8 +41,8 @@ class OTLPInvalidUTF8Tests(unittest.TestCase):
                     for document in yaml.safe_load_all(result.stdout)
                     if document and document["kind"] == "OpenTelemetryCollector"
                 )
-                if gate:
-                    self.assertEqual(spec["args"]["feature-gates"], gate)
+                if gates:
+                    self.assertEqual(spec["args"]["feature-gates"], gates)
                 else:
                     self.assertNotIn("args", spec)
 
