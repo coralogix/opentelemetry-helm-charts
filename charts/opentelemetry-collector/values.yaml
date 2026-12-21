@@ -1476,6 +1476,7 @@ config:
     # The health_check extension is mandatory for this chart.
     # Without the health_check extension the collector will fail the readiness and liveliness probes.
     # The health_check extension can be modified, but should never be removed.
+    # When changing its port, also update livenessProbe, readinessProbe, and any startupProbe.
     health_check:
       endpoint: ${env:MY_POD_IP}:13133
     memory_ballast: {}

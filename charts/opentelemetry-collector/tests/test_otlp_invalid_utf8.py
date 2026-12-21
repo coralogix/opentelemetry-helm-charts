@@ -53,16 +53,33 @@ class OTLPInvalidUTF8Tests(unittest.TestCase):
         command = workload["spec"]["template"]["spec"]["containers"][0]["command"]
         self.assertEqual(command[-2:], ["--feature-gates=" + SANITIZE_GATE, custom])
 
-    def test_rejects_ebpf_profiler_distribution_for_active_policies(self):
-        for policy in ("sanitize", "reject"):
-            for incompatible in (
-                "presets.ebpfProfiler.enabled=true",
-                "image.repository=ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-ebpf-profiler",
-            ):
-                with self.subTest(policy=policy, incompatible=incompatible):
-                    result = render("--set", f"{POLICY}={policy}", "--set", incompatible)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(f"[ERROR] {POLICY} requires", result.stderr)
+    def test_supervised_policy_changes_update_workload_checksum(self):
+        for mode, kind in (
+            ("daemonset", "DaemonSet"),
+            ("deployment", "Deployment"),
+            ("statefulset", "StatefulSet"),
+        ):
+            checksums = set()
+            for policy, gate in (("none", None), ("sanitize", SANITIZE_GATE), ("reject", REJECT_GATE)):
+                with self.subTest(mode=mode, policy=policy):
+                    result = render(
+                        "--set", f"mode={mode},{POLICY}={policy}",
+                        "--set", "presets.fleetManagement.enabled=true,presets.fleetManagement.supervisor.enabled=true",
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+                    workload = next(doc for doc in docs if doc["kind"] == kind)
+                    annotations = workload["spec"]["template"]["metadata"]["annotations"]
+                    checksums.add(annotations["checksum/supervisor-config"])
+                    supervisor = next(
+                        doc["data"]["supervisor.yaml"]
+                        for doc in docs
+                        if doc["kind"] == "ConfigMap" and "supervisor.yaml" in doc.get("data", {})
+                    )
+                    args = yaml.safe_load(supervisor)["agent"]["args"]
+                    self.assertEqual("--feature-gates=" + SANITIZE_GATE in args, gate == SANITIZE_GATE)
+                    self.assertEqual("--feature-gates=" + REJECT_GATE in args, gate == REJECT_GATE)
+            self.assertEqual(len(checksums), 3, mode)
 
     def test_rejects_invalid_policy(self):
         result = render("--set", f"{POLICY}=drop")

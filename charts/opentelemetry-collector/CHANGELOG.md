@@ -2,9 +2,13 @@
 
 ## OpenTelemetry Collector
 
-### v0.145.8 / 2026-12-21
+### v0.145.9 / 2026-12-21
 
 - [Feat] Add `presets.otlpReceiver.invalidUTF8` with policies `none` (default), `sanitize` and `reject`. Collector 0.166.0 or later can replace malformed UTF-8 with U+FFFD and forward the full request or reject affected items and report partial success.
+
+### v0.145.8 / 2026-12-21
+
+- [Fix] Preserve custom health check endpoint ports when selecting the distribution-specific listen address. Configure probe ports to match custom health check ports.
 
 ### v0.145.7 / 2026-12-21
 

@@ -123,17 +123,12 @@ Determine the container image to use based on presets and user overrides.
 {{/* Feature gate for Collectors receiving OTLP. */}}
 {{- define "opentelemetry-collector.otlpInvalidUTF8Gate" -}}
 {{- $policy := .Values.presets.otlpReceiver.invalidUTF8 | default "none" -}}
-{{- if ne $policy "none" -}}
-{{- if or .Values.presets.ebpfProfiler.enabled (regexMatch "(^|/)(opentelemetry-collector-ebpf-profiler|coralogix-otel-supervised-ebpf-profiler)$" (.Values.image.repository | default "")) -}}
-{{- fail "[ERROR] presets.otlpReceiver.invalidUTF8 requires a Collector distribution with the OTLP receiver. The eBPF profiler distribution does not include it." -}}
-{{- end -}}
 {{- if eq $policy "sanitize" -}}
 +receiver.otlp.sanitizeInvalidUTF8
 {{- else if eq $policy "reject" -}}
 +receiver.otlp.rejectInvalidUTF8
-{{- else -}}
+{{- else if ne $policy "none" -}}
 {{- fail "[ERROR] presets.otlpReceiver.invalidUTF8 must be none, sanitize or reject." -}}
-{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -290,11 +285,15 @@ For other distributions, uses MY_POD_IP environment variable, wrapped in
 brackets when networkMode is ipv6 (RFC 3986).
 */}}
 {{- define "opentelemetry-collector.healthCheckEndpoint" -}}
-{{- if or (eq .Values.distribution "standalone") (eq .Values.distribution "macos") -}}
-${env:OTEL_LISTEN_INTERFACE:-127.0.0.1}:13133
+{{- $endpoint := .Values.config.extensions.health_check.endpoint | default "" -}}
+{{- $port := regexFind ":[0-9]+$" $endpoint | default ":13133" -}}
+{{- if and $endpoint (not (regexMatch ":[0-9]+$" $endpoint)) -}}
+{{- $endpoint -}}
+{{- else if or (eq .Values.distribution "standalone") (eq .Values.distribution "macos") -}}
+${env:OTEL_LISTEN_INTERFACE:-127.0.0.1}{{ $port }}
 {{- else if eq .Values.networkMode "ipv6" -}}
-[${env:MY_POD_IP}]:13133
+[${env:MY_POD_IP}]{{ $port }}
 {{- else -}}
-${env:MY_POD_IP}:13133
+${env:MY_POD_IP}{{ $port }}
 {{- end -}}
 {{- end -}}

@@ -1273,7 +1273,6 @@ The active policies require Collector 0.166.0 or later with the OTLP receiver.
 They apply to OTLP/gRPC and OTLP/HTTP protobuf for logs, metrics, traces and
 profiles in configured pipelines. The policy also applies to manually
 configured OTLP receivers when `presets.otlpReceiver.enabled` is false.
-The eBPF profiler distribution has no OTLP receiver and requires `none`.
 
 The chart sets the selected feature gate on the Collector, including in OpAMP
 Supervisor child arguments and generated Operator resources. For direct and
