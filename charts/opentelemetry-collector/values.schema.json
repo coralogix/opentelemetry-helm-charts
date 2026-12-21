@@ -3217,6 +3217,12 @@
             "maxRecvMsgSizeMiB": {
               "description": "Specifies the gRPC max received message size for the OTLP receiver in MiB.",
               "type": "integer"
+            },
+            "invalidUTF8": {
+              "description": "Policy for invalid UTF-8 in incoming OTLP strings.",
+              "type": "string",
+              "enum": ["none", "sanitize", "reject"],
+              "default": "none"
             }
           }
         },

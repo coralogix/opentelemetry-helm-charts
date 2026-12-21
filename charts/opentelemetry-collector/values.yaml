@@ -1338,6 +1338,9 @@ presets:
     enabled: true
     # Default otlp grpc server message size limit is 4mib, which might be too low.
     maxRecvMsgSizeMiB: 20
+    # none preserves the Collector default. sanitize replaces invalid UTF-8 with U+FFFD.
+    # reject drops affected telemetry items. Both policies require Collector 0.166.0 or later.
+    invalidUTF8: none
 
   # Configures the collector to receive StatsD metrics.
   # Adds the statsd receiver to the metrics pipeline.
