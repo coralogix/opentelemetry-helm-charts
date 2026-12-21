@@ -31,7 +31,10 @@ agent:
   executable: {{ if and .Values.presets.ebpfProfiler.enabled (not .Values.isWindows) }}/otelcol-ebpf-profiler{{ else }}/otelcol-contrib{{ end }}
   config_apply_timeout: 30s
   passthrough_logs: true
+  {{- $version := .Values.image.tag | default .Values.presets.fleetManagement.supervisor.imageVersion | default .Chart.AppVersion }}
+  {{- if or (not (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+" $version)) (semverCompare ">=0.22.0-0" $version) }}
   report_raw_config: true
+  {{- end }}
 
   {{- if .Values.configMap.create }}
   # This passes config files to the Collector.
