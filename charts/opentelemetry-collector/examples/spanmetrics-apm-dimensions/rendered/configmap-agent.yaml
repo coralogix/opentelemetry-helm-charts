@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector-agent
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.145.7
+    helm.sh/chart: opentelemetry-collector-0.145.8
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.167.0"
@@ -383,6 +383,9 @@ data:
             == nil
         - context: span
           statements:
+          - set(span.attributes["db.system"], span.attributes["db.system.name"]) where
+            span.attributes["db.system.name"] != nil and span.attributes["db.system"]
+            == nil
           - set(span.attributes["cx.tenant.name"], span.attributes["cgx.company.id"])
             where span.attributes["cx.tenant.name"] == nil and span.attributes["cgx.company.id"]
             != nil and span.attributes["cgx.company.id"] != ""

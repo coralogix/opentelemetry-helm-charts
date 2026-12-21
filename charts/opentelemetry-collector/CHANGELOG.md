@@ -2,9 +2,13 @@
 
 ## OpenTelemetry Collector
 
-### v0.145.7 / 2026-12-21
+### v0.145.8 / 2026-12-21
 
 - [Fix] Set `report_raw_config` in the Supervisor configuration only for Supervisor 0.22.0 and newer. Older Supervisors reject the key and fail to start, so a `presets.fleetManagement.supervisor.imageVersion` pinned below 0.22.0 keeps working, without raw configuration reporting.
+
+### v0.145.7 / 2026-12-21
+
+- [Fix] `presets.spanMetrics` and `presets.spanMetricsMulti`: copy `db.system.name` into `db.system` before the span metrics connectors, so spans that follow the current database semantic conventions get `db_system` on `calls_total` and `duration_ms_*`, as they already do on the `db_*` span metrics.
 
 ### v0.145.6 / 2026-12-20
 

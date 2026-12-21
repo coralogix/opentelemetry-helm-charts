@@ -2764,9 +2764,10 @@ processors:
       - context: resource
         statements:
         {{- include "opentelemetry-collector.spanMetrics.resourceStatements" . | nindent 8 }}
-    {{- if or .Values.presets.spanMetrics.transformStatements .Values.presets.spanMetrics.tenant.enabled }}
       - context: span
         statements:
+        # Current DB semantic conventions set only db.system.name; the spanmetrics dimension is db.system, as in transform/db.
+        - set(span.attributes["db.system"], span.attributes["db.system.name"]) where span.attributes["db.system.name"] != nil and span.attributes["db.system"] == nil
         {{- range $index, $pattern := .Values.presets.spanMetrics.transformStatements }}
         - {{ $pattern }}
         {{- end}}
@@ -2776,7 +2777,6 @@ processors:
         - set(span.attributes["cx.tenant.name"], resource.attributes["{{ . }}"]) where span.attributes["cx.tenant.name"] == nil and resource.attributes["{{ . }}"] != nil and resource.attributes["{{ . }}"] != ""
         {{- end }}
         {{- end }}
-    {{- end }}
 {{- end }}
 {{- if .Values.presets.spanMetrics.dbMetrics.enabled }}
   transform/db:
@@ -3086,13 +3086,13 @@ processors:
       - context: resource
         statements:
         {{- include "opentelemetry-collector.spanMetrics.resourceStatements" . | nindent 8 }}
-    {{- if and .Values.presets.spanMetricsMulti.transformStatements (gt (len .Values.presets.spanMetricsMulti.transformStatements) 0) }}
       - context: span
         statements:
+        # Current DB semantic conventions set only db.system.name; the spanmetrics dimension is db.system, as in transform/db.
+        - set(span.attributes["db.system"], span.attributes["db.system.name"]) where span.attributes["db.system.name"] != nil and span.attributes["db.system"] == nil
         {{- range $index, $pattern := .Values.presets.spanMetricsMulti.transformStatements }}
         - {{ $pattern }}
         {{- end }}
-    {{- end }}
 {{- include "opentelemetry-collector.spanMetricsMultiExtras.processors" (dict "preset" $sm) }}
 {{- include "opentelemetry-collector.spanMetricsMultiExtras.service" (dict "preset" $sm "transformProcessor" "transform/spanmetricsmulti") }}
 {{- end }}
