@@ -7,14 +7,34 @@
 -- schemas: optional, default public. The schemas the application finds unqualified tables in, in search_path
 --          order, for example -v schemas='shop, public'. List only schemas that untrusted roles cannot create in.
 -- The functions never execute a statement: EXPLAIN without ANALYZE, in a read-only transaction.
+-- The functions read pg_stat_statements from the schema of its extension, which need not be in schemas.
+-- If you move or recreate the extension, run the script again.
+\set ON_ERROR_STOP on
 \if :{?schemas}
 \else
 \set schemas public
 \endif
+-- Stop before creating anything if the extension is missing: the functions would fail on every call.
+DO $check$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname = 'pg_stat_statements') THEN
+    RAISE EXCEPTION 'pg_stat_statements extension is not installed in database %', pg_catalog.current_database()
+      USING HINT = 'Run CREATE EXTENSION pg_stat_statements; in this database, then run this script again.';
+  END IF;
+END
+$check$;
+SELECT n.nspname AS pgss_schema
+FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+WHERE e.extname = 'pg_stat_statements' \gset
+SELECT NOT pg_catalog.has_schema_privilege(:'owner', :'pgss_schema', 'USAGE') AS pgss_grant \gset
 CREATE SCHEMA IF NOT EXISTS otel AUTHORIZATION :"owner";
 REVOKE ALL ON SCHEMA otel FROM PUBLIC;
 GRANT USAGE ON SCHEMA otel TO :"monitor";
 GRANT pg_read_all_stats TO :"owner";
+-- The functions run as owner, so owner needs to reach pg_stat_statements in its schema.
+\if :pgss_grant
+GRANT USAGE ON SCHEMA :"pgss_schema" TO :"owner";
+\endif
 
 -- pg_stat_statements writes $N where the grammar takes no parameter. Rewrite those spots so EXPLAIN can parse them,
 -- like the PostgreSQL receiver's repairNormalizedQuery:
@@ -36,10 +56,12 @@ ALTER FUNCTION otel.repair_query(text) OWNER TO :"owner";
 REVOKE ALL ON FUNCTION otel.repair_query(text) FROM PUBLIC;
 
 -- The top statements of this database, planned generically as the table owner.
+-- Built with format, because psql does not substitute variables inside $fn$: %s is schemas, %I the extension's schema.
+SELECT pg_catalog.format($create$
 CREATE OR REPLACE FUNCTION otel.explain_top(n int DEFAULT 10)
 RETURNS TABLE(queryid bigint, query text, plan text)
 LANGUAGE plpgsql STRICT SECURITY DEFINER
-SET search_path = pg_catalog, :schemas, pg_temp  -- pg_temp last, so the caller cannot shadow a table
+SET search_path = pg_catalog, %s, pg_temp  -- pg_temp last, so the caller cannot shadow a table
 AS $fn$
 DECLARE
   r record;
@@ -50,7 +72,7 @@ BEGIN
   PERFORM set_config('lock_timeout', '1s', true);
   FOR r IN
     SELECT s.queryid AS qid, s.query AS q
-    FROM pg_stat_statements s
+    FROM %I.pg_stat_statements s
     WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
       AND s.toplevel
       -- Not statements the collector's login could have run, even after SET ROLE: their functions would run as owner.
@@ -77,15 +99,17 @@ BEGIN
     END;
   END LOOP;
 END
-$fn$;
+$fn$
+$create$, :'schemas', :'pgss_schema') \gexec
 ALTER FUNCTION otel.explain_top(int) OWNER TO :"owner";
 REVOKE ALL ON FUNCTION otel.explain_top(int) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION otel.explain_top(int) TO :"monitor";
 
 -- Statements running now in this database, planned generically from their pg_stat_statements text as the table owner.
+SELECT pg_catalog.format($create$
 CREATE OR REPLACE FUNCTION otel.explain_running(n int DEFAULT 10)
 RETURNS TABLE(queryid bigint, query text, plan text)
-LANGUAGE plpgsql STRICT SECURITY DEFINER SET search_path = pg_catalog, :schemas, pg_temp AS $fn$
+LANGUAGE plpgsql STRICT SECURITY DEFINER SET search_path = pg_catalog, %s, pg_temp AS $fn$
 DECLARE r record; p json;
 BEGIN
   SET TRANSACTION READ ONLY;
@@ -94,7 +118,7 @@ BEGIN
   FOR r IN
     SELECT DISTINCT ON (s.queryid) s.queryid AS qid, s.query AS q
     FROM pg_stat_activity a
-    JOIN pg_stat_statements s
+    JOIN %I.pg_stat_statements s
       ON s.queryid = a.query_id AND s.toplevel
      AND s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
     WHERE a.datname = current_database() AND a.state = 'active'
@@ -119,7 +143,8 @@ BEGIN
     EXCEPTION WHEN OTHERS THEN CONTINUE;
     END;
   END LOOP;
-END $fn$;
+END $fn$
+$create$, :'schemas', :'pgss_schema') \gexec
 ALTER FUNCTION otel.explain_running(int) OWNER TO :"owner";
 REVOKE ALL ON FUNCTION otel.explain_running(int) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION otel.explain_running(int) TO :"monitor";
