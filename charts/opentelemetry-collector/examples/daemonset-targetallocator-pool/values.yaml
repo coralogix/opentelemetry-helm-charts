@@ -1,0 +1,27 @@
+mode: daemonset
+targetAllocator:
+  enabled: true
+  collectionMode: statefulset
+  image:
+    repository: ghcr.io/open-telemetry/opentelemetry-operator/target-allocator
+    tag: v0.153.0
+  prometheusCR:
+    enabled: true
+  pool:
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
+      limits:
+        memory: 512Mi
+    config:
+      exporters:
+        debug: {}
+      service:
+        pipelines:
+          metrics:
+            exporters: [debug]
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5

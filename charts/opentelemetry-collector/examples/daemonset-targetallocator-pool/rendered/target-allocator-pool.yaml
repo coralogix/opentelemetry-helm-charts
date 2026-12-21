@@ -1,0 +1,172 @@
+---
+# Source: opentelemetry-collector/templates/target-allocator-pool.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example-opentelemetry-collector-ta-pool
+  namespace: default
+  labels:
+    app.kubernetes.io/name: opentelemetry-collector-ta-pool
+    app.kubernetes.io/instance: example
+    component: statefulset-collector
+    opentelemetry.io/target-allocator-pool: "true"
+data:
+  relay: |
+    exporters:
+      debug: {}
+    extensions:
+      health_check:
+        endpoint: ${env:MY_POD_IP}:13133
+    processors:
+      memory_limiter:
+        check_interval: 5s
+        limit_percentage: 80
+        spike_limit_percentage: 25
+    receivers:
+      prometheus:
+        target_allocator:
+          collector_id: ${env:MY_POD_NAME}
+          endpoint: http://example-opentelemetry-collector-targetallocator
+          interval: 30s
+      prometheus/self:
+        config:
+          scrape_configs:
+          - job_name: opentelemetry-collector
+            scrape_interval: 30s
+            static_configs:
+            - targets:
+              - ${env:MY_POD_IP}:8888
+    service:
+      extensions:
+      - health_check
+      pipelines:
+        metrics:
+          exporters:
+          - debug
+          processors:
+          - memory_limiter
+          receivers:
+          - prometheus
+          - prometheus/self
+      telemetry:
+        logs:
+          encoding: json
+        metrics:
+          readers:
+          - pull:
+              exporter:
+                prometheus:
+                  host: ${env:MY_POD_IP}
+                  port: 8888
+---
+# Source: opentelemetry-collector/templates/target-allocator-pool.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-opentelemetry-collector-ta-pool
+  namespace: default
+  labels:
+    app.kubernetes.io/name: opentelemetry-collector-ta-pool
+    app.kubernetes.io/instance: example
+    component: statefulset-collector
+    opentelemetry.io/target-allocator-pool: "true"
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: opentelemetry-collector-ta-pool
+    app.kubernetes.io/instance: example
+    component: statefulset-collector
+    opentelemetry.io/target-allocator-pool: "true"
+  ports:
+    - name: metrics
+      port: 8888
+      targetPort: metrics
+---
+# Source: opentelemetry-collector/templates/target-allocator-pool.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: example-opentelemetry-collector-ta-pool
+  namespace: default
+  labels:
+    app.kubernetes.io/name: opentelemetry-collector-ta-pool
+    app.kubernetes.io/instance: example
+    component: statefulset-collector
+    opentelemetry.io/target-allocator-pool: "true"
+spec:
+  serviceName: example-opentelemetry-collector-ta-pool
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opentelemetry-collector-ta-pool
+      app.kubernetes.io/instance: example
+      component: statefulset-collector
+      opentelemetry.io/target-allocator-pool: "true"
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: opentelemetry-collector-ta-pool
+        app.kubernetes.io/instance: example
+        component: statefulset-collector
+        opentelemetry.io/target-allocator-pool: "true"
+      annotations:
+        checksum/config: e916e7fa9c0b4611ca26ea85cb53333a487095396bd1ce2039eca82fd7133fdf
+    spec:
+      serviceAccountName: example-opentelemetry-collector
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        kubernetes.io/os: linux
+      containers:
+        - name: opentelemetry-collector
+          image: "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.167.0"
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          command:
+            - "/otelcol-contrib"
+            - --config=/conf/relay.yaml
+          ports:
+            - name: metrics
+              containerPort: 8888
+          env:
+            - name: MY_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: MY_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: GOMEMLIMIT
+              value: "409MiB"
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 250m
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 13133
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 13133
+          volumeMounts:
+            - name: config
+              mountPath: /conf
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: example-opentelemetry-collector-ta-pool
+            items:
+              - key: relay
+                path: relay.yaml

@@ -1,0 +1,75 @@
+---
+# Source: opentelemetry-collector/templates/deployment-targetallocator.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-opentelemetry-collector-targetallocator
+  namespace: default
+  labels:
+    helm.sh/chart: opentelemetry-collector-0.145.9
+    app.kubernetes.io/name: opentelemetry-collector
+    app.kubernetes.io/instance: example
+    app.kubernetes.io/version: "0.167.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opentelemetry-collector-target-allocator
+      app.kubernetes.io/instance: example
+      component: target-allocator
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        checksum/config: 713a4846d28367b717c7fd58095a49632f22a3accd573a0724fbfee661f52e3a
+      labels:
+        app.kubernetes.io/name: opentelemetry-collector-target-allocator
+        app.kubernetes.io/instance: example
+        component: target-allocator
+    spec:
+      containers:
+        - name: example-opentelemetry-collector-targetallocator
+          image: "ghcr.io/open-telemetry/opentelemetry-operator/target-allocator:v0.153.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - --enable-prometheus-cr-watcher
+          env:
+          - name: OTELCOL_NAMESPACE
+            valueFrom:
+              fieldRef:
+                apiVersion: v1
+                fieldPath: metadata.namespace
+          ports:
+          - containerPort: 8080
+            name: http
+            protocol: TCP
+          volumeMounts:
+          - mountPath: /conf
+            name: ta-internal
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+      volumes:
+      - configMap:
+          defaultMode: 420
+          items:
+          - key: targetallocator.yaml
+            path: targetallocator.yaml
+          name: example-opentelemetry-collector-targetallocator
+        name: ta-internal
+      serviceAccountName: example-opentelemetry-collector-targetallocator

@@ -1,16 +1,35 @@
-{{- if and .Values.autoscaling.enabled (eq .Values.autoscaling.mode "hpa") (or (eq .Values.mode "deployment") (eq .Values.mode "statefulset")) }}
+{{- $poolEnabled := eq (include "opentelemetry-collector.targetAllocatorPoolEnabled" .) "true" }}
+{{- if and .Values.autoscaling.enabled (eq .Values.autoscaling.mode "hpa") (or $poolEnabled (eq .Values.mode "deployment") (eq .Values.mode "statefulset")) }}
+{{- $name := include "opentelemetry-collector.fullname" . }}
+{{- $kind := include "opentelemetry-collector.hpaKind" . }}
+{{- if $poolEnabled }}
+  {{- $name = include "opentelemetry-collector.targetAllocatorPoolName" . }}
+  {{- $kind = "StatefulSet" }}
+  {{- $resources := .Values.targetAllocator.pool.resources | default dict }}
+  {{- $requests := $resources.requests | default dict }}
+  {{- $limits := $resources.limits | default dict }}
+  {{- if and .Values.autoscaling.targetCPUUtilizationPercentage (not (or $requests.cpu $limits.cpu)) }}
+    {{- fail "[ERROR] target allocator pool CPU autoscaling requires targetAllocator.pool.resources.requests.cpu or limits.cpu" }}
+  {{- end }}
+  {{- if and .Values.autoscaling.targetMemoryUtilizationPercentage (not (or $requests.memory $limits.memory)) }}
+    {{- fail "[ERROR] target allocator pool memory autoscaling requires targetAllocator.pool.resources.requests.memory or limits.memory" }}
+  {{- end }}
+  {{- if not (or .Values.autoscaling.targetCPUUtilizationPercentage .Values.autoscaling.targetMemoryUtilizationPercentage) }}
+    {{- fail "[ERROR] target allocator pool HPA requires CPU or memory utilization to be configured" }}
+  {{- end }}
+{{- end }}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: {{ include "opentelemetry-collector.fullname" . }}
+  name: {{ $name }}
   namespace: {{ template "opentelemetry-collector.namespace" . }}
   labels:
     {{- include "opentelemetry-collector.labels" . | nindent 4 }}
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
-    kind: {{ include "opentelemetry-collector.hpaKind" . }}
-    name: {{ include "opentelemetry-collector.fullname" . }}
+    kind: {{ $kind }}
+    name: {{ $name }}
   minReplicas: {{ .Values.autoscaling.minReplicas }}
   maxReplicas: {{ .Values.autoscaling.maxReplicas }}
   {{- if .Values.autoscaling.behavior }}

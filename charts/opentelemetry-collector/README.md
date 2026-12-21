@@ -36,6 +36,75 @@ keep a metrics-only target, set `querySamples.enabled`, `topQueries.enabled`,
 and `catalog.enabled` to `false` on that target. For PostgreSQL, also set
 `activitySnapshots.enabled: false`. Leave server log collection disabled.
 
+## Target Allocator StatefulSet pool
+
+Set `targetAllocator.collectionMode: statefulset` on a Helm-managed Linux
+DaemonSet release to move allocated Prometheus targets to a separate
+metrics-only Collector StatefulSet. The allocator uses `least-weighted` and
+selects only pool pods. The agent continues to run its configured local
+receivers, including its self-scrape.
+
+This example uses a Secret named `coralogix` with a
+`CORALOGIX_PRIVATE_KEY` key in the release namespace.
+
+```yaml
+mode: daemonset
+extraEnvsFrom:
+  - secretRef:
+      name: coralogix
+targetAllocator:
+  enabled: true
+  collectionMode: statefulset
+  image:
+    repository: ghcr.io/open-telemetry/opentelemetry-operator/target-allocator
+    tag: v0.153.0
+  prometheusCR:
+    enabled: true
+  pool:
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
+      limits:
+        memory: 512Mi
+    extraEnvsFrom:
+      - secretRef:
+          name: coralogix
+global:
+  domain: eu2.coralogix.com
+  defaultApplicationName: kubernetes
+  defaultSubsystemName: prometheus
+presets:
+  coralogixExporter:
+    enabled: true
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+```
+
+The pool can use the Coralogix or OTLP exporter preset for metrics. Supply its
+credentials and any exporter environment variables via
+`targetAllocator.pool.extraEnvs` or `targetAllocator.pool.extraEnvsFrom`.
+Configure the agent's credentials at the chart root. Set `targetAllocator.pool.replicaCount` for fixed
+sizing or use `autoscaling` with pool resource requests for an HPA. The
+Prometheus Operator CRDs must be installed to use `prometheusCR`. Custom
+Collector images must support the Prometheus receiver and health check
+extension and run as a nonroot user.
+
+For custom routing, define exporters and select them under
+`targetAllocator.pool.config.service.pipelines.metrics.exporters`. The pool
+config is independent of the agent's `config`, `extraConfig`, node-local
+presets, scheduling rules and volumes. Put pool-specific processing in the
+pool config. Keep the `prometheus` receiver in the metrics pipeline
+for the allocator and retain the pool's health and metrics endpoints. Pool
+exporters use in-memory queues. A persistent queue configured on the agent
+continues to use the agent's existing storage.
+
+Set `targetAllocator.collectionMode: daemonset` to return allocated scraping
+to the agents. Changes to collection mode roll the allocator and agents, so
+targets may miss scrapes while collectors are reassigned.
+
 ## Security Considerations
 
 OpenTelemetry Collector recommends to bind receivers' servers to addresses that limit connections to authorized users.
