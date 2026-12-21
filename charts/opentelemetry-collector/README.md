@@ -164,6 +164,12 @@ functions can see statements that other roles run. To update the functions, run 
 script again. If you skip this step, the collector sends no plans and logs no errors.
 To install the functions under other names, see [Plans](#plans).
 
+The functions read `pg_stat_statements` from the schema where its extension is installed,
+even if `schemas` does not list that schema. When `owner` lacks `USAGE` on that schema,
+the script grants it. If the extension is not created in the database, the script stops
+with an error before it creates anything. Create the extension (step 1) and run the
+script again. If you move or recreate the extension, also run the script again.
+
 **Step 3. Store the password in a Secret.** Create the Secret before you deploy the
 chart. With IAM authentication, skip this step.
 
