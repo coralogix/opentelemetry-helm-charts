@@ -268,11 +268,15 @@ For other distributions, uses MY_POD_IP environment variable, wrapped in
 brackets when networkMode is ipv6 (RFC 3986).
 */}}
 {{- define "opentelemetry-collector.healthCheckEndpoint" -}}
-{{- if or (eq .Values.distribution "standalone") (eq .Values.distribution "macos") -}}
-${env:OTEL_LISTEN_INTERFACE:-127.0.0.1}:13133
+{{- $endpoint := .Values.config.extensions.health_check.endpoint | default "" -}}
+{{- $port := regexFind ":[0-9]+$" $endpoint | default ":13133" -}}
+{{- if and $endpoint (not (regexMatch ":[0-9]+$" $endpoint)) -}}
+{{- $endpoint -}}
+{{- else if or (eq .Values.distribution "standalone") (eq .Values.distribution "macos") -}}
+${env:OTEL_LISTEN_INTERFACE:-127.0.0.1}{{ $port }}
 {{- else if eq .Values.networkMode "ipv6" -}}
-[${env:MY_POD_IP}]:13133
+[${env:MY_POD_IP}]{{ $port }}
 {{- else -}}
-${env:MY_POD_IP}:13133
+${env:MY_POD_IP}{{ $port }}
 {{- end -}}
 {{- end -}}
