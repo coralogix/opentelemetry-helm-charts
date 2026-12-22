@@ -1,39 +1,48 @@
-{{- if .Values.networkPolicy.enabled }}
+{{- define "opentelemetry-collector.networkPolicy" -}}
+{{- $policy := .root.Values.networkPolicy -}}
 kind: NetworkPolicy
 apiVersion: networking.k8s.io/v1
 metadata:
-  name: {{ include "opentelemetry-collector.fullname" . }}
-  namespace: {{ template "opentelemetry-collector.namespace" . }}
+  name: {{ .name }}
+  namespace: {{ include "opentelemetry-collector.namespace" .root }}
   labels:
-    {{- include "opentelemetry-collector.labels" . | nindent 4 }}
-  {{- if .Values.networkPolicy.annotations }}
+    {{- include "opentelemetry-collector.labels" .root | nindent 4 }}
+  {{- if $policy.annotations }}
   annotations:
-    {{- range $key, $value := .Values.networkPolicy.annotations }}
-    {{- printf "%s: %s" $key (tpl $value $ | quote) | nindent 4 }}
+    {{- range $key, $value := $policy.annotations }}
+    {{- printf "%s: %s" $key (tpl $value $.root | quote) | nindent 4 }}
     {{- end }}
   {{- end }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "opentelemetry-collector.selectorLabels" . | nindent 6 }}
-      {{- include "opentelemetry-collector.component" . | nindent 6 }}
+      {{- .selector | nindent 6 }}
   ingress:
     - ports:
-        {{- range $port := .Values.ports }}
+        {{- range $port := .ports }}
         {{- if $port.enabled }}
         - port: {{ $port.containerPort }}
           protocol: {{ $port.protocol }}
         {{- end }}
         {{- end }}
-      {{- if .Values.networkPolicy.allowIngressFrom }}
+      {{- if $policy.allowIngressFrom }}
       from:
-        {{- toYaml .Values.networkPolicy.allowIngressFrom | nindent 8 }}
+        {{- toYaml $policy.allowIngressFrom | nindent 8 }}
       {{- end }}
-    {{- if .Values.networkPolicy.extraIngressRules }}
-    {{- toYaml .Values.networkPolicy.extraIngressRules | nindent 4 }}
+    {{- if $policy.extraIngressRules }}
+    {{- toYaml $policy.extraIngressRules | nindent 4 }}
     {{- end }}
-  {{- if .Values.networkPolicy.egressRules }}
+  {{- if $policy.egressRules }}
   egress:
-    {{- toYaml .Values.networkPolicy.egressRules | nindent 4 }}
+    {{- toYaml $policy.egressRules | nindent 4 }}
   {{- end }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+{{- $selector := printf "%s\n%s" (include "opentelemetry-collector.selectorLabels" .) (include "opentelemetry-collector.component" .) }}
+{{- include "opentelemetry-collector.networkPolicy" (dict "root" . "name" (include "opentelemetry-collector.fullname" .) "selector" $selector "ports" .Values.ports) }}
+{{- if eq (include "opentelemetry-collector.targetAllocatorPoolEnabled" .) "true" }}
+---
+{{- $ports := list (dict "enabled" true "containerPort" 8888 "protocol" "TCP") }}
+{{- include "opentelemetry-collector.networkPolicy" (dict "root" . "name" (include "opentelemetry-collector.targetAllocatorPoolName" .) "selector" (include "opentelemetry-collector.targetAllocatorPoolSelector" .) "ports" $ports) }}
+{{- end }}
 {{- end }}

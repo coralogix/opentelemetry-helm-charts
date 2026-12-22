@@ -36,6 +36,18 @@ mode: "daemonset"
 # service account, provide it below.
 targetAllocator:
   enabled: false
+  # "statefulset" sends allocated targets to a dedicated metrics collector pool.
+  collectionMode: daemonset
+  pool:
+    replicaCount: 1
+    resources: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    extraEnvs: []
+    extraEnvsFrom: []
+    # Collector config overlay for the pool. Agent config and volumes are independent.
+    config: {}
   replicas: 1
   nodeSelector: {}
   tolerations: []
@@ -1848,7 +1860,7 @@ podDisruptionBudget:
 #   minAvailable: 2
 #   maxUnavailable: 1
 
-# autoscaling is used only if mode is "deployment" or "statefulset"
+# Autoscaling applies to Deployments, StatefulSets and the Target Allocator pool.
 autoscaling:
   enabled: false
   # hpa or custom if you are using a custom autoscaler, such as KEDA

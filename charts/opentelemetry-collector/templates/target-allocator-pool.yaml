@@ -1,0 +1,181 @@
+{{- if eq (include "opentelemetry-collector.targetAllocatorPoolEnabled" .) "true" }}
+{{- $pool := .Values.targetAllocator.pool }}
+{{- $name := include "opentelemetry-collector.targetAllocatorPoolName" . }}
+{{- $namespace := include "opentelemetry-collector.namespace" . }}
+{{- $selector := include "opentelemetry-collector.targetAllocatorPoolSelector" . }}
+{{- $config := include "opentelemetry-collector.targetAllocatorPoolConfig" . }}
+{{- $imageValues := dict "image" .Values.image "collectorCRD" .Values.collectorCRD "presets" (dict "fleetManagement" (dict "enabled" false) "ebpfProfiler" (dict "enabled" false)) }}
+{{- $nodeSelector := deepCopy ($pool.nodeSelector | default dict) }}
+{{- if and (hasKey $nodeSelector "kubernetes.io/os") (ne (index $nodeSelector "kubernetes.io/os") "linux") }}
+{{- fail "[ERROR] targetAllocator.pool.nodeSelector requires kubernetes.io/os: linux" }}
+{{- end }}
+{{- $_ := set $nodeSelector "kubernetes.io/os" "linux" }}
+{{- range $pool.extraEnvs }}
+{{- if or (eq .name "MY_POD_IP") (eq .name "MY_POD_NAME") }}
+{{- fail (printf "[ERROR] targetAllocator.pool.extraEnvs cannot override %s" .name) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- $selector | nindent 4 }}
+data:
+  relay: |
+    {{- $config | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- $selector | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- $selector | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 8888
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- $selector | nindent 4 }}
+spec:
+  serviceName: {{ $name }}
+  podManagementPolicy: Parallel
+  {{- if not (and .Values.autoscaling.enabled (eq .Values.autoscaling.mode "hpa")) }}
+  replicas: {{ $pool.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $selector | nindent 8 }}
+      annotations:
+        checksum/config: {{ $config | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "opentelemetry-collector.serviceAccountName" . }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        {{- toYaml $nodeSelector | nindent 8 }}
+      {{- with $pool.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pool.affinity }}
+      affinity:
+        {{- tpl (toYaml .) $ | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: opentelemetry-collector
+          image: {{ include "opentelemetry-collector.image" (dict "Values" $imageValues "Chart" .Chart) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          command:
+            - {{ printf "/%s" (.Values.command.name | default "otelcol-contrib") | quote }}
+            - --config=/conf/relay.yaml
+          ports:
+            - name: metrics
+              containerPort: 8888
+          env:
+            - name: MY_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: MY_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- if and .Values.useGOMEMLIMIT ((($pool.resources).limits).memory) }}
+            - name: GOMEMLIMIT
+              value: {{ include "opentelemetry-collector.gomemlimit" $pool.resources.limits.memory | quote }}
+            {{- end }}
+            {{- with $pool.extraEnvs }}
+            {{- tpl (toYaml .) $ | nindent 12 }}
+            {{- end }}
+          {{- with $pool.extraEnvsFrom }}
+          envFrom:
+            {{- tpl (toYaml .) $ | nindent 12 }}
+          {{- end }}
+          {{- with $pool.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 13133
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 13133
+          volumeMounts:
+            - name: config
+              mountPath: /conf
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+            items:
+              - key: relay
+                path: relay.yaml
+{{- if eq (include "opentelemetry-collector.targetAllocatorPoolMonitored" .) "true" }}
+---
+{{- $monitor := .Values.podMonitor }}
+{{- $serviceMonitor := and .Values.serviceMonitor.enabled (not (empty .Values.serviceMonitor.metricsEndpoints)) }}
+{{- if $serviceMonitor }}
+  {{- $monitor = .Values.serviceMonitor }}
+{{- end }}
+{{- range $monitor.metricsEndpoints }}
+  {{- if and $serviceMonitor (hasKey . "portNumber") }}
+    {{- fail "[ERROR] Use port or targetPort for the Target Allocator pool ServiceMonitor." }}
+  {{- end }}
+  {{- $metricsPort := false }}
+  {{- if .port }}
+    {{- $metricsPort = eq (toString .port) "metrics" }}
+  {{- else if .portNumber }}
+    {{- $metricsPort = and (not (kindIs "string" .portNumber)) (eq (toString .portNumber) "8888") }}
+  {{- else if kindIs "string" .targetPort }}
+    {{- $metricsPort = eq .targetPort "metrics" }}
+  {{- else }}
+    {{- $metricsPort = eq (toString .targetPort) "8888" }}
+  {{- end }}
+  {{- if not $metricsPort }}
+    {{- fail "[ERROR] The Target Allocator pool monitor must scrape the metrics port (8888)." }}
+  {{- end }}
+{{- end }}
+{{- if $serviceMonitor }}
+{{- include "opentelemetry-collector.serviceMonitor" (dict "root" . "name" $name "selector" $selector) }}
+{{- else }}
+{{- include "opentelemetry-collector.podMonitor" (dict "root" . "name" $name "selector" $selector) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- /* Use one external monitor for the pool when both are enabled. */}}
+{{- define "opentelemetry-collector.targetAllocatorPoolMonitored" -}}
+{{- or (and .Values.serviceMonitor.enabled (not (empty .Values.serviceMonitor.metricsEndpoints))) (and .Values.podMonitor.enabled (not (empty .Values.podMonitor.metricsEndpoints))) -}}
+{{- end -}}

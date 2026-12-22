@@ -9,15 +9,20 @@ metadata:
     {{- include "opentelemetry-target-allocator.labels" . | nindent 4 }}
 data:
   targetallocator.yaml: |
-    allocation_strategy: {{ .Values.targetAllocator.allocationStrategy }}
-    {{- if .Values.targetAllocator.allocationFallbackStrategy }}
+    {{- $pool := eq (include "opentelemetry-collector.targetAllocatorPoolEnabled" .) "true" }}
+    allocation_strategy: {{ ternary "least-weighted" .Values.targetAllocator.allocationStrategy $pool }}
+    {{- if and (not $pool) .Values.targetAllocator.allocationFallbackStrategy }}
     allocation_fallback_strategy: {{ .Values.targetAllocator.allocationFallbackStrategy }}
     {{- end }}
     filter_strategy: relabel-config
     collector_selector:
       matchlabels:
+        {{- if $pool }}
+        {{- include "opentelemetry-collector.targetAllocatorPoolSelector" . | nindent 8 }}
+        {{- else }}
         app.kubernetes.io/name: {{ include "opentelemetry-collector.name" . }}
         app.kubernetes.io/instance: {{ .Release.Name }}
+        {{- end }}
     {{- if .Values.targetAllocator.prometheusCR.enabled }}
     prometheus_cr:
       scrape_interval: {{ .Values.targetAllocator.prometheusCR.scrapeInterval | default "30s" }}

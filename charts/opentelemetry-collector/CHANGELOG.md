@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.9 / 2026-12-21
+
+- [Feature] Add an optional StatefulSet pool for Target Allocator Prometheus scraping. The agent retains node-local collection and the pool can scale independently.
+
 ### v0.145.8 / 2026-12-21
 
 - [Fix] Preserve custom health check endpoint ports when selecting the distribution-specific listen address. Configure probe ports to match custom health check ports.

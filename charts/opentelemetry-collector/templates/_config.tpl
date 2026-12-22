@@ -191,8 +191,10 @@ Build config file for daemonset OpenTelemetry Collector
 {{- if .Values.presets.spanMetrics.enabled }}
 {{- $config = (include "opentelemetry-collector.applySpanMetricsConfig" (dict "Values" $data "config" $config) | fromYaml) }}
 {{- end }}
-{{- if .Values.targetAllocator.enabled }}
-{{- $config = (include "opentelemetry-collector.applyTargetAllocatorConfig" (dict "Values" $data "config" $config) | fromYaml) }}
+{{- $poolEnabled := eq (include "opentelemetry-collector.targetAllocatorPoolEnabled" .) "true" }}
+{{- $agentMonitored := and $poolEnabled .Values.podMonitor.enabled .Values.podMonitor.metricsEndpoints (((.Values.ports).metrics).enabled) }}
+{{- if and .Values.targetAllocator.enabled (or (not $poolEnabled) (and $config.service.pipelines.metrics (not $agentMonitored))) }}
+{{- $config = (include "opentelemetry-collector.applyTargetAllocatorConfig" (dict "Values" $data "config" $config "selfScrapeOnly" $poolEnabled) | fromYaml) }}
 {{- end }}
 {{- if .Values.presets.spanMetricsMulti.enabled }}
 {{- $config = (include "opentelemetry-collector.applySpanMetricsMultiConfig" (dict "Values" $data "config" $config) | fromYaml) }}
@@ -339,7 +341,46 @@ Build config file for daemonset OpenTelemetry Collector
 {{- if .Values.rewriteDeprecatedComponentNames }}
 {{- $config = (include "opentelemetry-collector.rewriteDeprecatedComponentNames" (dict "config" $config "root" .) | fromYaml) }}
 {{- end }}
-{{- tpl (toYaml $config) . }}
+{{- $rendered := tpl (toYaml $config) . }}
+{{- if $poolEnabled }}
+  {{- $agentConfig := $rendered | fromYaml }}
+  {{- if not $agentConfig.service.pipelines }}
+    {{- fail "[ERROR] The agent needs at least one pipeline in Target Allocator pool mode. Enable a local receiver, such as presets.otlpReceiver." }}
+  {{- end }}
+  {{- $receivers := $agentConfig.receivers }}
+  {{- if and $agentMonitored (or (not $receivers) (kindIs "map" $receivers)) (not (hasKey ($receivers | default dict) "prometheus")) }}
+    {{- /* Existing pipelines may still reference the legacy receiver, including through Collector providers. */}}
+    {{- $needsPrometheus := false }}
+    {{- range $pipeline := $agentConfig.service.pipelines }}
+      {{- $inputs := $pipeline.receivers }}
+      {{- if kindIs "string" $inputs }}
+        {{- $inputs = list $inputs }}
+      {{- end }}
+      {{- if kindIs "slice" $inputs }}
+        {{- range $input := $inputs }}
+          {{- if and (kindIs "string" $input) (or (eq $input "prometheus") (contains "${" $input)) }}
+            {{- $needsPrometheus = true }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+    {{- if $needsPrometheus }}
+      {{- $local := (include "opentelemetry-collector.targetAllocatorConfig" $data | fromYaml).receivers.prometheus }}
+      {{- $_ := unset $local "target_allocator" }}
+      {{- $_ := set $agentConfig "receivers" ($receivers | default dict) }}
+      {{- $_ := set $agentConfig.receivers "prometheus" $local }}
+      {{- $rendered = toYaml $agentConfig }}
+    {{- end }}
+  {{- end }}
+  {{- if kindIs "map" $receivers }}
+    {{- range $name, $receiver := $receivers }}
+      {{- if and (kindIs "map" $receiver) $receiver.target_allocator }}
+        {{- fail (printf "[ERROR] Agent receiver %s configures target_allocator. Move its allocated scrape configuration to targetAllocator.pool.config." $name) }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- $rendered }}
 {{- end }}
 
 {{/*
@@ -595,7 +636,11 @@ Build config file for deployment OpenTelemetry Collector
 {{- end }}
 
 {{- define "opentelemetry-collector.applyTargetAllocatorConfig" -}}
-{{- $config := mustMergeOverwrite (include "opentelemetry-collector.targetAllocatorConfig" .Values | fromYaml) .config }}
+{{- $allocator := include "opentelemetry-collector.targetAllocatorConfig" .Values | fromYaml }}
+{{- if .selfScrapeOnly }}
+{{- $_ := unset $allocator.receivers.prometheus "target_allocator" }}
+{{- end }}
+{{- $config := mustMergeOverwrite $allocator .config }}
 {{- $_ := set $config.service.pipelines.metrics "receivers" (append $config.service.pipelines.metrics.receivers "prometheus" | uniq)  }}
 {{- $config | toYaml }}
 {{- end }}

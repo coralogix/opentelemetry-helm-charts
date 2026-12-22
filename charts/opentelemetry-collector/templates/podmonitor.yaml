@@ -1,23 +1,27 @@
-{{- if and .Values.podMonitor.enabled .Values.podMonitor.metricsEndpoints (eq .Values.mode "daemonset") }}
+{{- define "opentelemetry-collector.podMonitor" -}}
+{{- $monitor := .root.Values.podMonitor -}}
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
-  name: {{ include "opentelemetry-collector.fullname" . }}-agent
-  namespace: {{ template "opentelemetry-collector.namespace" . }}
+  name: {{ .name }}
+  namespace: {{ include "opentelemetry-collector.namespace" .root }}
   labels:
-    {{- include "opentelemetry-collector.labels" . | nindent 4 }}
-    {{- range $key, $value := .Values.podMonitor.extraLabels }}
-    {{- printf "%s: %s" $key (tpl $value $ | quote) | nindent 4 }}
+    {{- include "opentelemetry-collector.labels" .root | nindent 4 }}
+    {{- range $key, $value := $monitor.extraLabels }}
+    {{- printf "%s: %s" $key (tpl $value $.root | quote) | nindent 4 }}
     {{- end }}
 spec:
   selector:
     matchLabels:
-      {{- include "opentelemetry-collector.selectorLabels" . | nindent 6 }}
-      {{- include "opentelemetry-collector.component" . | nindent 6 }}
-  {{- if .Values.podMonitor.targetLabels }}
+      {{- .selector | nindent 6 }}
+  {{- if $monitor.targetLabels }}
   podTargetLabels:
-  {{- toYaml .Values.podMonitor.targetLabels | nindent 2 }}
+  {{- toYaml $monitor.targetLabels | nindent 2 }}
   {{- end }}
   podMetricsEndpoints:
-  {{- toYaml .Values.podMonitor.metricsEndpoints | nindent 2 }}
+  {{- toYaml $monitor.metricsEndpoints | nindent 2 }}
+{{- end }}
+{{- if and .Values.podMonitor.enabled .Values.podMonitor.metricsEndpoints (eq .Values.mode "daemonset") }}
+{{- $selector := printf "%s\n%s" (include "opentelemetry-collector.selectorLabels" .) (include "opentelemetry-collector.component" .) }}
+{{- include "opentelemetry-collector.podMonitor" (dict "root" . "name" (printf "%s-agent" (include "opentelemetry-collector.fullname" .)) "selector" $selector) }}
 {{- end }}
