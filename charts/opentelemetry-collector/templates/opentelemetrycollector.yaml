@@ -14,11 +14,14 @@ metadata:
 spec:
   managementState: {{ .Values.collectorCRD.managementState | default "managed" | quote }}
   mode: {{ .Values.mode }}
+  {{- $featureGates := list }}
   {{- with include "opentelemetry-collector.otlpInvalidUTF8Gate" . }}
-  {{- $featureGates := list . }}
-  {{- if $.Values.presets.profilesCollection.enabled }}
+  {{- $featureGates = append $featureGates . }}
+  {{- end }}
+  {{- if .Values.presets.profilesCollection.enabled }}
   {{- $featureGates = append $featureGates "+service.profilesSupport" }}
   {{- end }}
+  {{- if $featureGates }}
   args:
     feature-gates: {{ $featureGates | join "," | quote }}
   {{- end }}

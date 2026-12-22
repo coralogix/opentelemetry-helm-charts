@@ -8,6 +8,7 @@ import yaml
 CHART = Path(__file__).resolve().parents[1]
 SANITIZE_GATE = "+receiver.otlp.sanitizeInvalidUTF8"
 REJECT_GATE = "+receiver.otlp.rejectInvalidUTF8"
+PROFILES_GATE = "+service.profilesSupport"
 POLICY = "presets.otlpReceiver.invalidUTF8"
 
 
@@ -23,17 +24,22 @@ class OTLPInvalidUTF8Tests(unittest.TestCase):
         for policy, profiles_enabled, gates in (
             (None, False, None),
             ("none", False, None),
+            (None, True, PROFILES_GATE),
+            ("none", True, PROFILES_GATE),
             ("sanitize", False, SANITIZE_GATE),
             ("reject", False, REJECT_GATE),
-            ("sanitize", True, SANITIZE_GATE + ",+service.profilesSupport"),
-            ("reject", True, REJECT_GATE + ",+service.profilesSupport"),
+            ("sanitize", True, SANITIZE_GATE + "," + PROFILES_GATE),
+            ("reject", True, REJECT_GATE + "," + PROFILES_GATE),
         ):
             with self.subTest(policy=policy, profiles_enabled=profiles_enabled):
                 args = ["--set", "collectorCRD.generate=true"]
                 if policy:
                     args += ["--set", f"{POLICY}={policy}"]
                 if profiles_enabled:
-                    args += ["--set", "presets.profilesCollection.enabled=true"]
+                    args += [
+                        "--set", "presets.profilesCollection.enabled=true,presets.otlpReceiver.enabled=true",
+                        "--set", "config.service.pipelines.profiles.exporters[0]=debug",
+                    ]
                 result = render(*args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 spec = next(
@@ -41,8 +47,12 @@ class OTLPInvalidUTF8Tests(unittest.TestCase):
                     for document in yaml.safe_load_all(result.stdout)
                     if document and document["kind"] == "OpenTelemetryCollector"
                 )
+                if profiles_enabled:
+                    profiles = spec["config"]["service"]["pipelines"]["profiles"]
+                    self.assertEqual(profiles["receivers"], ["otlp"])
+                    self.assertEqual(profiles["exporters"], ["debug"])
                 if gates:
-                    self.assertEqual(spec["args"]["feature-gates"], gates)
+                    self.assertEqual(spec.get("args", {}).get("feature-gates"), gates)
                 else:
                     self.assertNotIn("args", spec)
 
