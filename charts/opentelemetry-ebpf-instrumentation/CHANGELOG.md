@@ -2,6 +2,10 @@
 
 ## OpenTelemetry eBPF Instrumentation
 
+### v0.1.31 / 2026-12-15
+
+- [Fix] Exclude ClickHouse from instrumentation by default through the new `presets.clickhouseExclusion` preset. ClickHouse verifies a hash of its own loaded code at startup, and OBI's TLS uprobes, placed inside the statically linked ClickHouse executable, made every ClickHouse server or keeper starting on an instrumented node crash-loop with error 246. The preset appends an `exe_path` entry to `config.data.discovery.exclude_instrument` (with `preset: application` and `instrument` selectors only). To trace ClickHouse 25.7 or later, set its `skip_binary_checksum_checks: true` server setting and disable the preset
+
 ### v0.1.30 / 2026-11-04
 
 - [Change] Bump OBI image to v1.0.0, OBI's first stable release. It includes the changes of the v0.15.2 release; the chart's configuration renders unchanged (Config v1 stays supported but frozen)

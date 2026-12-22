@@ -34,6 +34,16 @@ data:
         "exclude_instrument" (list (dict "exe_path" "*ebpf-instrument*") (dict "exe_path" "*otelcol*"))) }}
     {{- end }}
   {{- end }}
+  {{- if and .Values.presets.clickhouseExclusion.enabled (eq .Values.preset "application") }}
+    {{- /* Only selector-style discovery: an exclude_instrument would switch a services-only discovery to the new selection */}}
+    {{- $discovery := $configData.discovery | default dict }}
+    {{- if $discovery.instrument }}
+      {{- $excludeInstrument := $discovery.exclude_instrument | default list }}
+      {{- $excludeInstrument = append $excludeInstrument (dict "exe_path" "{*/clickhouse,*/clickhouse-server,*/clickhouse-keeper}") }}
+      {{- $_ := set $discovery "exclude_instrument" $excludeInstrument }}
+      {{- $_ := set $configData "discovery" $discovery }}
+    {{- end }}
+  {{- end }}
   {{- $annotationFilter := .Values.presets.annotationFilter }}
   {{- if $annotationFilter.enabled }}
     {{- if ne .Values.preset "application" }}
