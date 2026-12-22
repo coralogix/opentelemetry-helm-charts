@@ -2479,6 +2479,17 @@
                   "type": "boolean"
                 }
               }
+            },
+            "karpenter": {
+              "description": "Specifies whether Karpenter NodePools and EC2NodeClasses should be collected. spec.userData and annotations are removed from EC2NodeClasses.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Specifies whether Karpenter NodePools and EC2NodeClasses should be collected. spec.userData and annotations are removed from EC2NodeClasses.",
+                  "type": "boolean"
+                }
+              }
             }
           }
         },
