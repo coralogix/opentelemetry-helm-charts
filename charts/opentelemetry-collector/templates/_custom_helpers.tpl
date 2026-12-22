@@ -120,6 +120,18 @@ Determine the container image to use based on presets and user overrides.
 {{- end }}
 {{- end }}
 
+{{/* Feature gate for Collectors receiving OTLP. */}}
+{{- define "opentelemetry-collector.otlpInvalidUTF8Gate" -}}
+{{- $policy := .Values.presets.otlpReceiver.invalidUTF8 | default "none" -}}
+{{- if eq $policy "sanitize" -}}
++receiver.otlp.sanitizeInvalidUTF8
+{{- else if eq $policy "reject" -}}
++receiver.otlp.rejectInvalidUTF8
+{{- else if ne $policy "none" -}}
+{{- fail "[ERROR] presets.otlpReceiver.invalidUTF8 must be none, sanitize or reject." -}}
+{{- end -}}
+{{- end -}}
+
 {{/*
 Determine the command to use based on platform and configuration.
 */}}
@@ -164,6 +176,11 @@ Determine the command to use based on platform and configuration.
 {{- end }}
 {{- if and $profilesSupportEnabled (not .Values.presets.fleetManagement.supervisor.enabled) (not $profilesGateAlreadySet) }}
 - --feature-gates=+service.profilesSupport
+{{- end }}
+{{- if not (and .Values.presets.fleetManagement.enabled .Values.presets.fleetManagement.supervisor.enabled) }}
+{{- with include "opentelemetry-collector.otlpInvalidUTF8Gate" . }}
+- --feature-gates={{ . }}
+{{- end }}
 {{- end }}
 {{- if not .Values.presets.fleetManagement.supervisor.enabled }}
 {{- range .Values.command.extraArgs }}

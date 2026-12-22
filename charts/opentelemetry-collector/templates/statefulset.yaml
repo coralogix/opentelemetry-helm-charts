@@ -29,6 +29,9 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap-statefulset.yaml") . | sha256sum }}
+        {{- if and .Values.presets.fleetManagement.enabled .Values.presets.fleetManagement.supervisor.enabled }}
+        checksum/supervisor-config: {{ include (print $.Template.BasePath "/configmap-supervisor.yaml") . | sha256sum }}
+        {{- end }}
         {{- include "opentelemetry-collector.podAnnotations" . | nindent 8 }}
       labels:
         {{- include "opentelemetry-collector.selectorLabels" . | nindent 8 }}

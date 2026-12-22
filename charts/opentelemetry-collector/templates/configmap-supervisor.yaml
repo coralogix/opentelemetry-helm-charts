@@ -62,6 +62,9 @@ agent:
     {{- if and $profilesSupportEnabled (not $profilesGateAlreadySet) }}
       "--feature-gates=+service.profilesSupport",
     {{- end }}
+    {{- with include "opentelemetry-collector.otlpInvalidUTF8Gate" . }}
+      "--feature-gates={{ . }}",
+    {{- end }}
     {{- range .Values.command.extraArgs }}
       {{ . | quote }},
     {{- end }}

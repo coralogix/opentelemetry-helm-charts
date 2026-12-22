@@ -1253,6 +1253,35 @@ The `annotationPrefix` value rewrites every annotation key consistently, so
 existing schemes like `pyroscope.io/*` or `parca.dev/*` can be reused
 without re-annotating workloads.
 
+### Handle invalid UTF-8 in incoming OTLP
+
+Choose the invalid UTF-8 policy for a Collector that receives OTLP:
+
+```yaml
+presets:
+  otlpReceiver:
+    invalidUTF8: sanitize
+```
+
+| Policy | Behavior |
+| --- | --- |
+| `none` (default) | Uses the Collector default with no feature gate set by the chart. |
+| `sanitize` | Replaces each contiguous run of invalid UTF-8 bytes with U+FFFD, preserves valid UTF-8 and forwards the full request. |
+| `reject` | Drops affected telemetry items and reports them through OTLP partial success. |
+
+The active policies require Collector 0.166.0 or later with the OTLP receiver.
+They apply to OTLP/gRPC and OTLP/HTTP protobuf for logs, metrics, traces and
+profiles in configured pipelines. The policy also applies to manually
+configured OTLP receivers when `presets.otlpReceiver.enabled` is false.
+
+The chart sets the selected feature gate on the Collector, including in OpAMP
+Supervisor child arguments and generated Operator resources. For direct and
+supervised Collectors, an explicit setting for the same gate in
+`command.extraArgs` takes precedence over the policy's setting. If both the
+`receiver.otlp.sanitizeInvalidUTF8` and `receiver.otlp.rejectInvalidUTF8` gates
+are enabled, strict rejection takes precedence. The OTTL `ToValidUTF8`
+converter applies separately to fields selected by processor statements.
+
 ### Configuration for eBPF profiler preset
 
 Set `presets.ebpfProfiler.enabled` to `true` to use the eBPF profiler distribution.
