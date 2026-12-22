@@ -115,6 +115,11 @@ spec:
             - name: OTEL_EBPF_KUBE_META_CACHE_ADDRESS
               value: {{ .Values.k8sCache.service.name }}:{{ .Values.k8sCache.service.port }}
           {{- end }}
+          {{- $memoryLimit := ((.Values.resources).limits).memory }}
+          {{- if and .Values.useGOMEMLIMIT $memoryLimit (not (hasKey .Values.env "GOMEMLIMIT")) (not (hasKey .Values.envValueFrom "GOMEMLIMIT")) }}
+            - name: GOMEMLIMIT
+              value: {{ include "obi.gomemlimit" $memoryLimit | quote }}
+          {{- end }}
           {{- if .Values.contextPropagation.enabled }}
             - name: OTEL_EBPF_BPF_CONTEXT_PROPAGATION
               value: {{ .Values.contextPropagation.mode | default "all" | quote }}
