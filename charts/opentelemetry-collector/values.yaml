@@ -223,6 +223,7 @@ presets:
     #     enabled: true
     #     topFunction: otel.explain_top          # Lowercase schema.function names of the plan functions.
     #     runningFunction: otel.explain_running
+    #     runningLimit: 10                       # Max running statements to plan on each collection.
     #   catalog: {enabled: true}          # Instance settings and per-database schemas.
   # Adds ECS container logs attributes enrichment processor that extracts container_id from log.file.path
   # NOTE: The preset name is incorrect; it should be ecsContainerAttributes.

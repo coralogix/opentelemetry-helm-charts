@@ -15,7 +15,7 @@
     "querySamples" (dict "enabled" true)
     "activitySnapshots" (dict "enabled" true)
     "topQueries" (dict "enabled" true)
-    "queryPlans" (dict "enabled" true "topFunction" "otel.explain_top" "runningFunction" "otel.explain_running")
+    "queryPlans" (dict "enabled" true "topFunction" "otel.explain_top" "runningFunction" "otel.explain_running" "runningLimit" 10)
     "catalog" (dict "enabled" true)
 }}
 {{- range $target := $root.Values.presets.dbMonitoring.postgresql }}
@@ -228,7 +228,7 @@
 {{- $top := splitList "." $target.queryPlans.topFunction }}
 {{- $running := splitList "." $target.queryPlans.runningFunction }}
 {{- $topCall := dict "Template" $root.Template "schema" (first $top) "function" (last $top) }}
-{{- $runningCall := dict "Template" $root.Template "schema" (first $running) "function" (last $running) }}
+{{- $runningCall := dict "Template" $root.Template "schema" (first $running) "function" (last $running) "limit" (int $target.queryPlans.runningLimit) }}
 {{- range $database := $databases }}
 {{- $plans := printf "sql_query/%s_plans_%s" $id $database }}
 {{- $receiver := mustMergeOverwrite (deepCopy $postgresql.receivers.plans) $sql $options.queryPlans (dict "database" $database) }}

@@ -2,6 +2,10 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.10 / 2026-12-24
+
+- [Feat] Add `queryPlans.runningLimit` to `presets.dbMonitoring.postgresql[]`: the maximum number of running statements to plan on each collection, in each selected database. The default stays 10.
+
 ### v0.145.9 / 2026-12-21
 
 - [Feat] Add `presets.otlpReceiver.invalidUTF8` with policies `none` (default), `sanitize` and `reject`. Collector 0.166.0 or later can replace malformed UTF-8 with U+FFFD and forward the full request or reject affected items and report partial success.
