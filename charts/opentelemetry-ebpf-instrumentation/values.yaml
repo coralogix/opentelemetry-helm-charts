@@ -443,6 +443,41 @@ presets:
     # -- Exports network flow and TCP stat metrics between Kubernetes workloads.
     enabled: false
 
+  ## Leaves health check and metrics scrape requests out of the exported telemetry. Kubelet
+  ## liveness and readiness probes and Prometheus scrapes reach every Pod every few seconds, so
+  ## on a quiet service they can make up most of its spans, raise its request rate and pull its
+  ## latency down. Applies to `preset: application` only, and appends `patterns` to the
+  ## `config.data.routes.ignored_patterns` list. Matching requests are dropped from traces and
+  ## metrics, on both the server and the client side; set `config.data.routes.ignore_mode` to
+  ## `traces` (or `metrics`) to drop them from one signal only. That mode applies to every ignored
+  ## pattern, including your own. A pattern matches the whole URL path (gRPC requests match on
+  ## their method path), and a trailing `/*` also matches the path without it and everything under
+  ## it: `/health/*` matches `/health` and `/health/live` but not `/api/health`.
+  healthRouteExclusion:
+    # -- Drops requests to the paths in `patterns` from traces and metrics.
+    enabled: true
+    # -- URL path patterns of health check, liveness, readiness, ping and metrics endpoints.
+    # `/status` is left out, since it is often an application endpoint.
+    patterns:
+      - /health/*
+      - /healthz/*
+      - /healthcheck/*
+      - /livez/*
+      - /live/*
+      - /liveness/*
+      - /readyz/*
+      - /ready/*
+      - /readiness/*
+      - /ping
+      - /alive
+      - /heartbeat
+      - /actuator/health/*
+      - /actuator/prometheus
+      - /metrics
+      - /-/healthy
+      - /-/ready
+      - /grpc.health.v1.Health/*
+
 # -- Enable creation of ServiceMonitor for scraping of prometheus HTTP endpoint
 serviceMonitor:
   enabled: false

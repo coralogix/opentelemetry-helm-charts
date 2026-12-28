@@ -34,6 +34,18 @@ data:
         "exclude_instrument" (list (dict "exe_path" "*ebpf-instrument*") (dict "exe_path" "*otelcol*"))) }}
     {{- end }}
   {{- end }}
+  {{- $healthRouteExclusion := .Values.presets.healthRouteExclusion }}
+  {{- if and $healthRouteExclusion.enabled $healthRouteExclusion.patterns (eq .Values.preset "application") }}
+    {{- $routes := $configData.routes | default dict }}
+    {{- $ignoredPatterns := $routes.ignored_patterns | default list }}
+    {{- range $pattern := $healthRouteExclusion.patterns }}
+      {{- if not (has $pattern $ignoredPatterns) }}
+        {{- $ignoredPatterns = append $ignoredPatterns $pattern }}
+      {{- end }}
+    {{- end }}
+    {{- $_ := set $routes "ignored_patterns" $ignoredPatterns }}
+    {{- $_ := set $configData "routes" $routes }}
+  {{- end }}
   {{- $annotationFilter := .Values.presets.annotationFilter }}
   {{- if $annotationFilter.enabled }}
     {{- if ne .Values.preset "application" }}
