@@ -454,11 +454,11 @@ data:
           - resourcedetection/resource_catalog
           - transform/entity-event
           - transform/remove_managed_fields
-          - transform/remove_ec2nodeclass_user_data
           - filter/workflow
           - filter/workflow-custom
           - resource/metadata
           - transform/kubernetes_transform
+          - transform/remove_ec2nodeclass_user_data
           receivers:
           - k8sobjects/resource_catalog
           - k8sobjects/karpenter

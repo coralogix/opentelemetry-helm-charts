@@ -3099,6 +3099,12 @@ processors:
 
 {{- define "opentelemetry-collector.applyKubernetesResourcesConfig" -}}
 {{- $config := mustMergeOverwrite (include "opentelemetry-collector.kubernetesResourcesConfig" .Values | fromYaml) .config }}
+{{- if .Values.Values.presets.kubernetesResources.karpenter.enabled }}
+{{- /* Added after the merge, so that a custom processors list can't leave it out and export user data. */}}
+{{- with index $config.service.pipelines "logs/resource_catalog" }}
+{{- $_ := set . "processors" (append (.processors | default list) "transform/remove_ec2nodeclass_user_data" | uniq) }}
+{{- end }}
+{{- end }}
 {{- $config | toYaml }}
 {{- end }}
 
@@ -3502,9 +3508,6 @@ service:
         - transform/entity-event
         {{- if .Values.presets.kubernetesResources.dropManagedFields.enabled }}
         - transform/remove_managed_fields
-        {{- end }}
-        {{- if .Values.presets.kubernetesResources.karpenter.enabled }}
-        - transform/remove_ec2nodeclass_user_data
         {{- end }}
         {{- if .Values.presets.kubernetesResources.filterWorkflows.enabled }}
         - filter/workflow
