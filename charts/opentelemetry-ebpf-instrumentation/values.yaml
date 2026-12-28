@@ -443,6 +443,19 @@ presets:
     # -- Exports network flow and TCP stat metrics between Kubernetes workloads.
     enabled: false
 
+  ## Leaves ClickHouse out of instrumentation. ClickHouse hashes its own loaded code at startup
+  ## and exits with error 246 (CORRUPTED_DATA) when the hash does not match the one stored in the
+  ## binary. ClickHouse links OpenSSL statically, so OBI places its TLS uprobes inside the
+  ## ClickHouse executable, which changes that code: every ClickHouse server or keeper that
+  ## starts on an instrumented node crash-loops. Applies to `preset: application` only, and appends
+  ## an `exe_path` entry to the `config.data.discovery.exclude_instrument` list (a discovery that
+  ## sets no `instrument` selectors is left untouched). ClickHouse 25.7 and later can skip the
+  ## check with the `skip_binary_checksum_checks: true` server setting; set it on ClickHouse
+  ## before disabling this preset to trace ClickHouse.
+  clickhouseExclusion:
+    # -- Excludes the ClickHouse server and keeper executables from instrumentation.
+    enabled: true
+
 # -- Enable creation of ServiceMonitor for scraping of prometheus HTTP endpoint
 serviceMonitor:
   enabled: false
