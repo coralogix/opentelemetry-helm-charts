@@ -2,6 +2,10 @@
 
 ## OpenTelemetry eBPF Instrumentation
 
+### v0.1.31 / 2026-12-15
+
+- [Feature] Add `useGOMEMLIMIT` (enabled by default): when `resources.limits.memory` is set, the DaemonSet sets `GOMEMLIMIT` to 80% of it, so Go's garbage collector reclaims memory before a heap burst reaches the container limit and gets OBI OOM-killed. A `GOMEMLIMIT` set through `env` or `envValueFrom` takes precedence; installs without a memory limit render unchanged
+
 ### v0.1.30 / 2026-11-04
 
 - [Change] Bump OBI image to v1.0.0, OBI's first stable release. It includes the changes of the v0.15.2 release; the chart's configuration renders unchanged (Config v1 stays supported but frozen)

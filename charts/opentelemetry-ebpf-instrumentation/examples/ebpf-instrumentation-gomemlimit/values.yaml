@@ -1,0 +1,7 @@
+# Sets a memory limit, so the chart renders GOMEMLIMIT at 80% of it (1638MiB for 2Gi).
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 2Gi
