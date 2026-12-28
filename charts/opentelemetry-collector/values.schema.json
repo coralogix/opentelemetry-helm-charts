@@ -701,6 +701,11 @@
                       "runningFunction": {
                         "description": "Lowercase schema.function name of the function that plans running statements. Default: otel.explain_running.",
                         "$ref": "#/$defs/dbMonitoringFunction"
+                      },
+                      "runningLimit": {
+                        "description": "Maximum number of running statements to plan on each collection, in each selected database. Default: 10.",
+                        "type": "integer",
+                        "minimum": 1
                       }
                     }
                   },

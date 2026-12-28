@@ -436,6 +436,19 @@ queryPlans:
   names in a copy of the script, or move the functions with `ALTER FUNCTION ... RENAME TO`
   or `ALTER FUNCTION ... SET SCHEMA` after you install them.
 
+**More running statements.** By default, the collector plans up to 10 running statements on
+each collection (every `15s`), in each selected database. If more different statements run
+at once, raise the limit on the target:
+
+```yaml
+queryPlans:
+  enabled: true
+  runningLimit: 50  # Default: 10
+```
+
+A higher limit adds planning work on the database and sends more plan events. You don't need
+to run the install script again.
+
 ##### AWS RDS and Aurora
 
 **IAM authentication.** Set the database user in `username` and the AWS region in

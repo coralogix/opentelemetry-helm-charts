@@ -354,6 +354,19 @@ class DbMonitoringTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 render(values(target(queryPlans={"enabled": True, "topFunction": name})))
 
+    def test_running_plans_limit_applies_to_its_target_only(self):
+        config = render(values(
+            target(databases=["orders"], queryPlans={"enabled": True, "runningLimit": 50}),
+            target(name="billing", databases=["billing"]),
+        ))
+        sql = lambda receiver: config["receivers"][f"sql_query/{PREFIX}{receiver}"]["queries"][0]["sql"]
+        self.assertIn('"explain_running"(50)', sql("orders_running_plans_orders"))
+        self.assertIn('"explain_top"(10)', sql("orders_plans_orders"))
+        self.assertIn('"explain_running"(10)', sql("billing_running_plans_billing"))
+        for limit in [0, -1, 1.5, "50", None]:
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                render(values(target(queryPlans={"enabled": True, "runningLimit": limit})))
+
     @unittest.skipUnless(os.environ.get("DB_MONITORING_TEST_DSN"), "Set DB_MONITORING_TEST_DSN to a scratch PostgreSQL database")
     def test_query_plans_skip_functions_the_login_cannot_run_and_keep_text_exact(self):
         # "user" is a reserved word, so the custom names also prove the call quotes them.
