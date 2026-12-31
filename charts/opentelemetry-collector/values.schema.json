@@ -2495,6 +2495,17 @@
                   "type": "boolean"
                 }
               }
+            },
+            "dynamicResourceAllocation": {
+              "description": "Specifies whether the DeviceClasses, ResourceSlices and ResourceClaims of dynamic resource allocation should be collected.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Specifies whether the DeviceClasses, ResourceSlices and ResourceClaims of dynamic resource allocation should be collected.",
+                  "type": "boolean"
+                }
+              }
             }
           }
         },

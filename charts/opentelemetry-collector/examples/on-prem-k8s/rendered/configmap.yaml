@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.145.11
+    helm.sh/chart: opentelemetry-collector-0.145.12
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.167.0"
@@ -46,9 +46,13 @@ data:
         logs:
           log_record:
           - log.body["object"]["kind"] == "Pod" and not IsMatch(String(log.body["object"]["metadata"]["ownerReferences"]),
-            ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*")
+            ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*") and not IsMatch(String(log.body["object"]["spec"]),
+            "\"(requests|limits)\":{[^}]*\"(nvidia[.]com|amd[.]com|gpu[.]intel[.]com|deviceclass[.]resource[.]kubernetes[.]io)/|\"resourceClaims\":[[]")
+            and log.body["object"]["status"]["extendedResourceClaimStatus"] == nil
           - log.body["kind"] == "Pod" and not IsMatch(String(log.body["metadata"]["ownerReferences"]),
-            ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*")
+            ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*") and not IsMatch(String(log.body["spec"]),
+            "\"(requests|limits)\":{[^}]*\"(nvidia[.]com|amd[.]com|gpu[.]intel[.]com|deviceclass[.]resource[.]kubernetes[.]io)/|\"resourceClaims\":[[]")
+            and log.body["status"]["extendedResourceClaimStatus"] == nil
       k8s_attributes:
         extract:
           metadata:

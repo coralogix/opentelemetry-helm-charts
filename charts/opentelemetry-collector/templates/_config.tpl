@@ -790,7 +790,7 @@ receivers:
 {{- define "opentelemetry-collector.clusterMetricsConfig" -}}
 receivers:
   k8s_cluster:
-    allocatable_types_to_report: [cpu, memory, pods]
+    allocatable_types_to_report: [cpu, memory, pods, nvidia.com/gpu, amd.com/gpu, gpu.intel.com/i915, gpu.intel.com/xe]
     {{- if and .Values.presets.clusterMetrics .Values.presets.clusterMetrics.collectionInterval }}
     collection_interval: "{{ .Values.presets.clusterMetrics.collectionInterval }}"
     {{- else }}
@@ -3156,8 +3156,9 @@ processors:
     error_mode: silent
     logs:
       log_record:
-        - 'log.body["object"]["kind"] == "Pod" and not IsMatch(String(log.body["object"]["metadata"]["ownerReferences"]), ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*")'
-        - 'log.body["kind"] == "Pod" and not IsMatch(String(log.body["metadata"]["ownerReferences"]), ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*")'
+        # Keeps pods that use a GPU or a claim. extendedResourceClaimStatus covers claims made through any resource name.
+        - 'log.body["object"]["kind"] == "Pod" and not IsMatch(String(log.body["object"]["metadata"]["ownerReferences"]), ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*") and not IsMatch(String(log.body["object"]["spec"]), "\"(requests|limits)\":{[^}]*\"(nvidia[.]com|amd[.]com|gpu[.]intel[.]com|deviceclass[.]resource[.]kubernetes[.]io)/|\"resourceClaims\":[[]") and log.body["object"]["status"]["extendedResourceClaimStatus"] == nil'
+        - 'log.body["kind"] == "Pod" and not IsMatch(String(log.body["metadata"]["ownerReferences"]), ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*") and not IsMatch(String(log.body["spec"]), "\"(requests|limits)\":{[^}]*\"(nvidia[.]com|amd[.]com|gpu[.]intel[.]com|deviceclass[.]resource[.]kubernetes[.]io)/|\"resourceClaims\":[[]") and log.body["status"]["extendedResourceClaimStatus"] == nil'
   {{- end }}
   {{- if .Values.presets.kubernetesResources.filterStatements }}
   filter/workflow-custom:
@@ -3487,6 +3488,44 @@ receivers:
         group: "karpenter.k8s.aws"
         exclude_watch_type: ["BOOKMARK", "ERROR"]
   {{- end }}
+  {{- if .Values.presets.kubernetesResources.dynamicResourceAllocation.enabled }}
+  # Separate from resource_catalog, so that only these resources are skipped when missing.
+  k8sobjects/dynamic_resource_allocation:
+    error_mode: ignore
+    objects:
+      # Matches nothing. The receiver fails to start if the cluster has none of its resources.
+      - name: namespaces
+        mode: "pull"
+        group: ""
+        field_selector: "metadata.name=does-not-exist"
+        interval: "24h"
+      {{- if .Values.presets.kubernetesResources.periodicCollection.enabled }}
+      - name: deviceclasses
+        mode: "pull"
+        group: "resource.k8s.io"
+        initial_delay: "105s"
+      - name: resourceslices
+        mode: "pull"
+        group: "resource.k8s.io"
+        initial_delay: "110s"
+      - name: resourceclaims
+        mode: "pull"
+        group: "resource.k8s.io"
+        initial_delay: "115s"
+      {{- end }}
+      - name: deviceclasses
+        mode: "watch"
+        group: "resource.k8s.io"
+        exclude_watch_type: ["BOOKMARK", "ERROR"]
+      - name: resourceslices
+        mode: "watch"
+        group: "resource.k8s.io"
+        exclude_watch_type: ["BOOKMARK", "ERROR"]
+      - name: resourceclaims
+        mode: "watch"
+        group: "resource.k8s.io"
+        exclude_watch_type: ["BOOKMARK", "ERROR"]
+  {{- end }}
 service:
   pipelines:
     logs/resource_catalog:
@@ -3523,6 +3562,9 @@ service:
         - k8sobjects/resource_catalog
         {{- if .Values.presets.kubernetesResources.karpenter.enabled }}
         - k8sobjects/karpenter
+        {{- end }}
+        {{- if .Values.presets.kubernetesResources.dynamicResourceAllocation.enabled }}
+        - k8sobjects/dynamic_resource_allocation
         {{- end }}
 {{- end }}
 
