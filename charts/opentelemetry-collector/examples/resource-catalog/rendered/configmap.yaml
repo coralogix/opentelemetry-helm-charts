@@ -6,7 +6,7 @@ metadata:
   name: example-opentelemetry-collector
   namespace: default
   labels:
-    helm.sh/chart: opentelemetry-collector-0.145.11
+    helm.sh/chart: opentelemetry-collector-0.145.12
     app.kubernetes.io/name: opentelemetry-collector
     app.kubernetes.io/instance: example
     app.kubernetes.io/version: "0.167.0"
@@ -44,9 +44,13 @@ data:
         logs:
           log_record:
           - log.body["object"]["kind"] == "Pod" and not IsMatch(String(log.body["object"]["metadata"]["ownerReferences"]),
-            ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*")
+            ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*") and not IsMatch(String(log.body["object"]["spec"]),
+            "\"(requests|limits)\":{[^}]*\"(nvidia[.]com|amd[.]com|gpu[.]intel[.]com|deviceclass[.]resource[.]kubernetes[.]io)/|\"resourceClaims\":[[]")
+            and log.body["object"]["status"]["extendedResourceClaimStatus"] == nil
           - log.body["kind"] == "Pod" and not IsMatch(String(log.body["metadata"]["ownerReferences"]),
-            ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*")
+            ".*StatefulSet.*|.*ReplicaSet.*|.*Job.*|.*DaemonSet.*") and not IsMatch(String(log.body["spec"]),
+            "\"(requests|limits)\":{[^}]*\"(nvidia[.]com|amd[.]com|gpu[.]intel[.]com|deviceclass[.]resource[.]kubernetes[.]io)/|\"resourceClaims\":[[]")
+            and log.body["status"]["extendedResourceClaimStatus"] == nil
       filter/workflow-custom:
         error_mode: silent
         logs:
@@ -196,6 +200,44 @@ data:
           - delete_key(log.body["object"]["metadata"], "managedFields")
           - delete_key(log.body["metadata"], "managedFields")
     receivers:
+      k8sobjects/dynamic_resource_allocation:
+        error_mode: ignore
+        objects:
+        - field_selector: metadata.name=does-not-exist
+          group: ""
+          interval: 24h
+          mode: pull
+          name: namespaces
+        - group: resource.k8s.io
+          initial_delay: 105s
+          mode: pull
+          name: deviceclasses
+        - group: resource.k8s.io
+          initial_delay: 110s
+          mode: pull
+          name: resourceslices
+        - group: resource.k8s.io
+          initial_delay: 115s
+          mode: pull
+          name: resourceclaims
+        - exclude_watch_type:
+          - BOOKMARK
+          - ERROR
+          group: resource.k8s.io
+          mode: watch
+          name: deviceclasses
+        - exclude_watch_type:
+          - BOOKMARK
+          - ERROR
+          group: resource.k8s.io
+          mode: watch
+          name: resourceslices
+        - exclude_watch_type:
+          - BOOKMARK
+          - ERROR
+          group: resource.k8s.io
+          mode: watch
+          name: resourceclaims
       k8sobjects/karpenter:
         error_mode: ignore
         objects:
@@ -462,6 +504,7 @@ data:
           receivers:
           - k8sobjects/resource_catalog
           - k8sobjects/karpenter
+          - k8sobjects/dynamic_resource_allocation
         metrics:
           exporters:
           - debug

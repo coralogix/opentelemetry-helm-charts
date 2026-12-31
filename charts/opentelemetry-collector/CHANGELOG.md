@@ -2,6 +2,12 @@
 
 ## OpenTelemetry Collector
 
+### v0.145.12 / 2026-12-31
+
+- [Feat] Add `presets.kubernetesResources.dynamicResourceAllocation.enabled` (default `false`) to collect the DeviceClasses, ResourceSlices and ResourceClaims (group `resource.k8s.io`) of dynamic resource allocation, and add the matching ClusterRole rule. They tell which devices, such as GPUs, dynamic resource allocation assigned to each pod. Clusters without dynamic resource allocation skip them. Restart the collector if the cluster gets dynamic resource allocation later.
+- [Change] `presets.kubernetesResources`: keep pods that request an NVIDIA, AMD or Intel GPU, or use a resource claim, whatever owns them. Before, they were dropped if they had no owner or an owner such as a Ray cluster, an Argo Workflow or a KubeVirt virtual machine. Other pods are filtered as before.
+- [Feat] `presets.clusterMetrics`: report the allocatable `nvidia.com/gpu`, `amd.com/gpu`, `gpu.intel.com/i915` and `gpu.intel.com/xe` of each node, as `k8s.node.allocatable_nvidia_com/gpu`, `k8s.node.allocatable_amd_com/gpu`, `k8s.node.allocatable_gpu_intel_com/i_915` and `k8s.node.allocatable_gpu_intel_com/xe`. Nodes without these resources report nothing new. MIG profiles and `nvidia.com/gpu.shared` are not reported.
+
 ### v0.145.11 / 2026-12-28
 
 - [Feat] `presets.kubernetesResources`: collect Karpenter NodePools (`nodepools`, group `karpenter.sh`) and EC2NodeClasses (`ec2nodeclasses`, group `karpenter.k8s.aws`) by default, and add the matching ClusterRole rules. Set `presets.kubernetesResources.karpenter.enabled` to `false` to opt out. `spec.userData` and all annotations are removed from EC2NodeClasses, since user data can hold secrets and tools such as `kubectl apply` copy it into annotations. Clusters without Karpenter skip both kinds. Restart the collector if Karpenter is installed later.

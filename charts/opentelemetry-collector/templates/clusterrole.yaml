@@ -145,6 +145,14 @@ rules:
     - ec2nodeclasses
     verbs: ["get", "list", "watch"]
   {{- end }}
+  {{- if .Values.presets.kubernetesResources.dynamicResourceAllocation.enabled }}
+  - apiGroups: ["resource.k8s.io"]
+    resources:
+    - deviceclasses
+    - resourceclaims
+    - resourceslices
+    verbs: ["get", "list", "watch"]
+  {{- end }}
   {{- end }}
   {{- if .Values.presets.loadBalancing.k8s.enabled }}
   - apiGroups: [""]
